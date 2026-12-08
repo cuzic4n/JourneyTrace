@@ -268,6 +268,28 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
             { status: 200 },
           );
         }
+
+        if (source === 'idm-everything') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T08:00:01.920Z',
+                  type: 'application/json',
+                  source: 'idm-everything',
+                  payload: {
+                    level: 'ERROR',
+                    transactionId: 'tx-risk/0',
+                    message: 'IDM patch node failed',
+                    exception:
+                      'org.forgerock.openidm.objset.BadRequestException: Invalid attr\n\tat org.forgerock.openidm.managed.ManagedObjectSet.update(ManagedObjectSet.java:88)',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
       }
       return new Response('Not found', { status: 404 });
     }) as typeof fetch;
@@ -280,20 +302,32 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       endTime: '2026-12-07T09:00:00.000Z',
     });
 
+    expect(tier2Trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
     expect(seenFilters[0]).toEqual({
       source: 'am-authentication',
       filter: '/payload/trackingIds eq "trk-pass2"',
     });
-    expect(seenFilters[1]).toEqual({
-      source: 'am-everything',
-      filter: '(/payload/transactionId eq "tx-pre" or /payload/transactionId eq "tx-risk")',
-    });
+    expect(seenFilters.slice(1)).toEqual(
+      expect.arrayContaining([
+        {
+          source: 'am-everything',
+          filter: '(/payload/transactionId eq "tx-pre" or /payload/transactionId eq "tx-risk")',
+        },
+        {
+          source: 'idm-everything',
+          filter: '(/payload/transactionId sw "tx-pre" or /payload/transactionId sw "tx-risk")',
+        },
+      ]),
+    );
 
     expect(tier2Trace.steps).toHaveLength(3);
     expect(tier2Trace.steps[0].nodeId).toBe('page-node');
-    expect(tier2Trace.steps[1].debugLogs).toHaveLength(1);
-    expect('rawPayload' in tier2Trace.steps[1].debugLogs[0]).toBe(false);
-    expect(tier2Trace.steps[1].debugLogs[0].message).not.toContain('Eval.java:10');
+    expect(tier2Trace.steps[1].debugLogs).toHaveLength(2);
+    for (const log of tier2Trace.steps[1].debugLogs) {
+      expect('rawPayload' in log).toBe(false);
+    }
+    expect(JSON.stringify(tier2Trace.steps[1].debugLogs)).not.toContain('Eval.java:10');
+    expect(JSON.stringify(tier2Trace.steps[1].debugLogs)).not.toContain('ManagedObjectSet.java:88');
 
     const engTrace = await provider.getRunTrace({
       trackingId: 'trk-pass2',
@@ -301,8 +335,110 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       beginTime: '2026-12-07T07:00:00.000Z',
       endTime: '2026-12-07T09:00:00.000Z',
     });
-    expect(engTrace.steps[1].debugLogs[0].rawPayload).toBeDefined();
-    expect(engTrace.steps[1].debugLogs[0].message).toContain('Eval.java:10');
+    expect(engTrace.steps[1].debugLogs).toHaveLength(2);
+    expect(engTrace.steps[1].debugLogs.map((l) => l.logSource)).toEqual([
+      'idm-everything',
+      'am-everything',
+    ]);
+    expect(JSON.stringify(engTrace.steps[1].debugLogs)).toContain('Eval.java:10');
+    expect(JSON.stringify(engTrace.steps[1].debugLogs)).toContain('ManagedObjectSet.java:88');
+  });
+
+  it('respects tenant.logSources and per-call debugSources overrides (including empty [] to skip Pass 2)', async () => {
+    const tenant = await makeTenant({ logSources: ['am-everything'] });
+    const queriedSources: Array<string | null> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        const source = parsed.searchParams.get('source');
+        queriedSources.push(source);
+        if (source === 'am-authentication') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T08:00:00.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-NODE-LOGIN-COMPLETED',
+                    transactionId: 'tx-cfg',
+                    trackingIds: ['trk-cfg'],
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'Login',
+                          nodeId: 'n1',
+                          displayName: 'Patch',
+                          nodeType: 'PatchObjectNode',
+                          nodeOutcome: 'true',
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-07T08:00:00.100Z',
+                payload: {
+                  level: 'INFO',
+                  transactionId: 'tx-cfg/0',
+                  message: `Log from ${source}`,
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+
+    // 1. Uses tenant.logSources (only am-everything)
+    const tenantDefaultTrace = await provider.getRunTrace({
+      trackingId: 'trk-cfg',
+      role: 'iam_engineer',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+    });
+    expect(queriedSources).toEqual(['am-authentication', 'am-everything']);
+    expect(tenantDefaultTrace.queriedDebugSources).toEqual(['am-everything']);
+    expect(tenantDefaultTrace.steps[0].debugLogs[0].logSource).toBe('am-everything');
+
+    // 2. Per-call override selects idm-everything
+    queriedSources.length = 0;
+    const idmOnlyTrace = await provider.getRunTrace({
+      trackingId: 'trk-cfg',
+      role: 'iam_engineer',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+      debugSources: ['idm-everything'],
+    });
+    expect(queriedSources).toEqual(['am-authentication', 'idm-everything']);
+    expect(idmOnlyTrace.queriedDebugSources).toEqual(['idm-everything']);
+    expect(idmOnlyTrace.steps[0].debugLogs[0].logSource).toBe('idm-everything');
+
+    // 3. Empty override skips Pass 2 completely
+    queriedSources.length = 0;
+    const stepsOnlyTrace = await provider.getRunTrace({
+      trackingId: 'trk-cfg',
+      role: 'iam_engineer',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+      debugSources: [],
+    });
+    expect(queriedSources).toEqual(['am-authentication']);
+    expect(stepsOnlyTrace.queriedDebugSources).toEqual([]);
+    expect(stepsOnlyTrace.steps[0].debugLogs).toEqual([]);
   });
 
   it('propagates AicTenantAsleepError on 502 from /monitoring/logs and throws 404 when trackingId has no events', async () => {

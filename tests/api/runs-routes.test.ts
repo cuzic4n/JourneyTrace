@@ -281,6 +281,27 @@ describe('Run search & trace API routes', () => {
             { status: 200 },
           );
         }
+        if (source === 'idm-everything') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T09:00:00.600Z',
+                  source: 'idm-everything',
+                  payload: {
+                    level: 'ERROR',
+                    transactionId: 'tx-1/0',
+                    message: 'IDM managed object update failed',
+                    exception:
+                      'org.forgerock.openidm.objset.BadRequestException: Invalid field\n\tat org.forgerock.openidm.managed.ManagedObjectSet.update(ManagedObjectSet.java:55)',
+                    internalIdmToken: 'RAW_IDM_SECRET',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(
           JSON.stringify({
             result: [
@@ -335,8 +356,43 @@ describe('Run search & trace API routes', () => {
     expect(engRes.status).toBe(200);
     const engBody = await engRes.json();
     expect(engBody.trace.redactedForRole).toBe('iam_engineer');
+    expect(engBody.trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
     expect(JSON.stringify(engBody)).toContain('RAW_PAYLOAD_SECRET');
+    expect(JSON.stringify(engBody)).toContain('RAW_IDM_SECRET');
     expect(JSON.stringify(engBody)).toContain('Script.java:55');
+
+    // Also support ?debugSources=idm-everything, ?debugSources=none, and reject invalid sources with 400
+    const idmOnlyRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z&debugSources=idm-everything`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(idmOnlyRes.status).toBe(200);
+    const idmOnlyBody = await idmOnlyRes.json();
+    expect(idmOnlyBody.trace.queriedDebugSources).toEqual(['idm-everything']);
+    expect(idmOnlyBody.trace.steps[0].debugLogs).toHaveLength(1);
+    expect(idmOnlyBody.trace.steps[0].debugLogs[0].logSource).toBe('idm-everything');
+
+    const noneRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z&debugSources=none`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(noneRes.status).toBe(200);
+    const noneBody = await noneRes.json();
+    expect(noneBody.trace.queriedDebugSources).toEqual([]);
+    expect(noneBody.trace.steps[0].debugLogs).toEqual([]);
+
+    const invalidSourceRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?debugSources=bogus-source`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(invalidSourceRes.status).toBe(400);
+    expect(await invalidSourceRes.json()).toMatchObject({ code: 'INVALID_LOG_SOURCE' });
   });
 
   it('blocks live run search and trace endpoints with 409 TENANT_PAUSED when tenant isActive=false', async () => {

@@ -3,6 +3,11 @@ import { getDb, type Database } from '@/db';
 import { tenants } from '@/db/schema';
 import { HttpRequestError } from '@/lib/auth/rbac';
 import { decryptSecret, encryptSecret } from '@/lib/crypto/secrets';
+import {
+  DEFAULT_DEBUG_LOG_SOURCES,
+  resolveTenantLogSources,
+  type DebugLogSource,
+} from '@/lib/logs/sources';
 import { validateTenantFqdn, type ValidateTenantFqdnOptions } from '@/lib/security/ssrf';
 import type { TenantSchedule } from './schedule';
 
@@ -22,6 +27,7 @@ export interface SafeTenant {
   emailAttribute: string | null;
   isActive: boolean;
   schedule: TenantSchedule | null;
+  logSources: DebugLogSource[];
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -42,6 +48,7 @@ export interface TenantWithSecrets {
   emailAttribute: string | null;
   isActive: boolean;
   schedule: TenantSchedule | null;
+  logSources?: DebugLogSource[];
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -60,6 +67,7 @@ export interface CreateTenantInput {
   emailAttribute?: string | null;
   isActive?: boolean;
   schedule?: TenantSchedule | null;
+  logSources?: DebugLogSource[] | null;
   createdBy?: string | null;
 }
 
@@ -76,6 +84,7 @@ export interface UpdateTenantInput {
   emailAttribute?: string | null;
   isActive?: boolean;
   schedule?: TenantSchedule | null;
+  logSources?: DebugLogSource[] | null;
 }
 
 export interface TenantRepoOptions {
@@ -121,6 +130,7 @@ function toSafeTenant(row: TenantRow): SafeTenant {
     emailAttribute: row.emailAttribute ?? null,
     isActive: row.isActive,
     schedule: row.scheduleJson ?? null,
+    logSources: resolveTenantLogSources(row.logSources),
     createdBy: row.createdBy ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -176,6 +186,7 @@ export async function getTenantWithSecrets(
     emailAttribute: row.emailAttribute ?? null,
     isActive: row.isActive,
     schedule: row.scheduleJson ?? null,
+    logSources: resolveTenantLogSources(row.logSources),
     createdBy: row.createdBy ?? null,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -215,6 +226,12 @@ export async function createTenant(
       emailAttribute: normalizeOptionalText(input.emailAttribute),
       isActive: input.isActive ?? true,
       scheduleJson: input.schedule ?? null,
+      logSources:
+        input.logSources !== undefined
+          ? input.logSources === null
+            ? null
+            : resolveTenantLogSources(input.logSources)
+          : [...DEFAULT_DEBUG_LOG_SOURCES],
       createdBy: input.createdBy ?? null,
     })
     .returning();
@@ -279,6 +296,12 @@ export async function updateTenant(
           : existing.emailAttribute,
       isActive: input.isActive !== undefined ? input.isActive : existing.isActive,
       scheduleJson: input.schedule !== undefined ? input.schedule : existing.scheduleJson,
+      logSources:
+        input.logSources !== undefined
+          ? input.logSources === null
+            ? null
+            : resolveTenantLogSources(input.logSources)
+          : existing.logSources,
       updatedAt: new Date(),
     })
     .where(eq(tenants.id, id))

@@ -58,8 +58,8 @@ export function buildDebuggerSystemPrompt(ctx: DebuggerPromptContext): string {
   const safeJourney = ctx.journey ? redactJourneyForRole(ctx.journey, ctx.user.role) : null;
 
   const roleGuidance = canInspectSensitive
-    ? 'Caller role is `iam_engineer`. You have full read-only diagnostic tools: `get_node_script_source`, `get_node_config`, `get_step_logs` (including raw `am-everything` payloads), `get_user_mfa_devices`, and `list_other_runs_for_user`.'
-    : 'Caller role is `tier2_support`. Proprietary `ScriptedDecisionNode` source code, raw `am-everything` JSON payloads, and internal Java/Nashorn stack traces are redacted by policy and unavailable (`get_node_script_source` is omitted). Provide plain-English root-cause analysis and safe remediation guidance without guessing or fabricating hidden script internals.';
+    ? 'Caller role is `iam_engineer`. You have full read-only diagnostic tools: `get_node_script_source`, `get_node_config`, `get_step_logs` (including raw `am-everything` / `idm-everything` payloads), `get_user_mfa_devices`, and `list_other_runs_for_user`.'
+    : 'Caller role is `tier2_support`. Proprietary `ScriptedDecisionNode` source code, raw `am-everything` / `idm-everything` JSON payloads, and internal Java/Nashorn stack traces are redacted by policy and unavailable (`get_node_script_source` is omitted). Provide plain-English root-cause analysis and safe remediation guidance without guessing or fabricating hidden script internals.';
 
   const stepLines = safeTrace.steps.slice(0, MAX_PROMPT_STEPS).map((step) => {
     const outcomePart = step.nodeOutcome ? `outcome=${step.nodeOutcome}` : 'outcome=none';
@@ -69,7 +69,7 @@ export function buildDebuggerSystemPrompt(ctx: DebuggerPromptContext): string {
       .slice(0, MAX_LOGS_PER_STEP_SUMMARY)
       .map(
         (log) =>
-          `    - [${log.level}] ${log.source} (${log.timestamp || 'no-ts'}): ${truncateText(log.message, MAX_LOG_MESSAGE_CHARS)}`,
+          `    - [${log.level}]${log.logSource ? ` [${log.logSource}]` : ''} ${log.source} (${log.timestamp || 'no-ts'}): ${truncateText(log.message, MAX_LOG_MESSAGE_CHARS)}`,
       )
       .join('\n');
 
@@ -132,6 +132,7 @@ export function buildDebuggerSystemPrompt(ctx: DebuggerPromptContext): string {
     `- Loaded Trees: ${treeNames.length > 0 ? treeNames.join(', ') : 'Unavailable'}`,
     `- Run Status: ${safeTrace.run.status}`,
     `- Principal: ${safeTrace.run.principal ?? 'Anonymous'}`,
+    `- Debug Log Sources: ${safeTrace.queriedDebugSources?.length ? safeTrace.queriedDebugSources.join(', ') : 'none'}`,
     `- Time Window: ${safeTrace.run.startTime || 'unknown'} -> ${safeTrace.run.endTime || 'unknown'} (${safeTrace.run.durationMs}ms)`,
     `- Last Node: ${safeTrace.run.lastNodeId ?? 'none'} (${safeTrace.run.lastNodeDisplayName ?? 'n/a'})`,
     `- Workbench Focus: ${focusSection}`,

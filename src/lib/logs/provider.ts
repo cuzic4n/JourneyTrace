@@ -1,4 +1,5 @@
 import type { UserRole } from '@/db/schema';
+import type { DebugLogSource } from './sources';
 
 export type JourneyRunStatus = 'success' | 'failure' | 'abandoned';
 export type SearchQueryType = 'auto' | 'user' | 'trackingId' | 'transactionId';
@@ -20,6 +21,7 @@ export interface CorrelatedDebugLog {
   timestamp: string;
   level: string;
   source: string;
+  logSource?: DebugLogSource;
   transactionId: string;
   message: string;
   rawPayload?: unknown;
@@ -43,6 +45,7 @@ export interface JourneyTrace {
   run: JourneyRunSummary;
   steps: JourneyTraceStep[];
   redactedForRole: UserRole;
+  queriedDebugSources?: DebugLogSource[];
 }
 
 export interface SearchRunsParams {
@@ -59,6 +62,7 @@ export interface GetRunTraceParams {
   role: UserRole;
   beginTime?: string;
   endTime?: string;
+  debugSources?: DebugLogSource[];
 }
 
 export interface LogProvider {

@@ -17,6 +17,13 @@ import {
   Trash2,
 } from 'lucide-react';
 import {
+  ALLOWED_DEBUG_LOG_SOURCES,
+  DEBUG_LOG_SOURCE_OPTIONS,
+  DEFAULT_DEBUG_LOG_SOURCES,
+  resolveTenantLogSources,
+  type DebugLogSource,
+} from '@/lib/logs/sources';
+import {
   performDeleteTenant,
   performToggleTenantActive,
   type SerializedTenant,
@@ -49,6 +56,7 @@ interface TenantFormState {
   managedUserObject: string;
   usernameAttribute: string;
   emailAttribute: string;
+  logSources: DebugLogSource[];
   isActive: boolean;
   schedule: TenantSchedule;
 }
@@ -87,6 +95,7 @@ function createEmptyFormState(): TenantFormState {
     managedUserObject: '',
     usernameAttribute: '',
     emailAttribute: '',
+    logSources: [...DEFAULT_DEBUG_LOG_SOURCES],
     isActive: true,
     schedule: { ...DEFAULT_TENANT_SCHEDULE },
   };
@@ -104,6 +113,7 @@ function tenantToFormState(tenant: SerializedTenant): TenantFormState {
     managedUserObject: tenant.managedUserObject ?? '',
     usernameAttribute: tenant.usernameAttribute ?? '',
     emailAttribute: tenant.emailAttribute ?? '',
+    logSources: resolveTenantLogSources(tenant.logSources),
     isActive: tenant.isActive,
     schedule: tenant.schedule ? { ...tenant.schedule } : { ...DEFAULT_TENANT_SCHEDULE },
   };
@@ -200,6 +210,19 @@ export function TenantSettingsClient({
     nameInputRef.current?.focus();
   }
 
+  function toggleLogSource(source: DebugLogSource) {
+    setForm((prev) => {
+      const exists = prev.logSources.includes(source);
+      const next = exists
+        ? prev.logSources.filter((s) => s !== source)
+        : ALLOWED_DEBUG_LOG_SOURCES.filter((s) => s === source || prev.logSources.includes(s));
+      return {
+        ...prev,
+        logSources: next,
+      };
+    });
+  }
+
   function toggleWeekday(field: 'weekdays' | 'weekendSpinDownDays', dayValue: number) {
     setForm((prev) => {
       const current = prev.schedule[field];
@@ -250,6 +273,7 @@ export function TenantSettingsClient({
         managedUserObject: form.managedUserObject.trim() || null,
         usernameAttribute: form.usernameAttribute.trim() || null,
         emailAttribute: form.emailAttribute.trim() || null,
+        logSources: form.logSources,
         isActive: form.isActive,
         schedule:
           form.schedule.enabled || (isEditing && editingTenant?.schedule) ? form.schedule : null,
@@ -503,6 +527,18 @@ export function TenantSettingsClient({
                       <Lock className="h-3 w-3" aria-hidden="true" />
                       Log Secret: {tenant.hasLogApiSecret ? 'Encrypted' : 'Missing'}
                     </span>
+                    {resolveTenantLogSources(tenant.logSources).map((source) => (
+                      <span
+                        key={source}
+                        className={`inline-flex items-center rounded-md px-2 py-1 font-mono text-[11px] font-medium ${
+                          source.startsWith('idm-')
+                            ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
+                            : 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
+                        }`}
+                      >
+                        {source}
+                      </span>
+                    ))}
                   </div>
 
                   {testResult ? (
@@ -801,6 +837,93 @@ export function TenantSettingsClient({
             </div>
           </fieldset>
 
+          <fieldset className="flex flex-col gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
+            <legend className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Correlated Debug Log Sources
+            </legend>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              <code className="font-mono">am-authentication</code> is always queried to reconstruct
+              journey steps. Choose which debug streams are pulled in Pass 2 for errors and
+              execution context.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'primary').map((opt) => {
+                const checked = form.logSources.includes(opt.id);
+                return (
+                  <label
+                    key={opt.id}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                      checked
+                        ? opt.category === 'idm'
+                          ? 'border-teal-500 bg-teal-50/70 dark:border-teal-600 dark:bg-teal-950/30'
+                          : 'border-blue-500 bg-blue-50/70 dark:border-blue-600 dark:bg-blue-950/30'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/40 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      name={`logSource-${opt.id}`}
+                      checked={checked}
+                      onChange={() => toggleLogSource(opt.id)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {opt.shortLabel}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        {opt.description}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
+              <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
+                Optional narrow sub-sources ({form.logSources.filter((s) => s !== 'am-everything' && s !== 'idm-everything').length} selected)
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'advanced').map((opt) => {
+                  const checked = form.logSources.includes(opt.id);
+                  return (
+                    <label
+                      key={opt.id}
+                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <input
+                        type="checkbox"
+                        name={`logSource-${opt.id}`}
+                        checked={checked}
+                        onChange={() => toggleLogSource(opt.id)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                      />
+                      <div>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          {opt.shortLabel}
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </details>
+
+            {form.logSources.length === 0 ? (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                No debug log sources selected. Runs will still reconstruct steps from{' '}
+                <code className="font-mono">am-authentication</code>, without Pass 2 debug logs.
+              </p>
+            ) : null}
+          </fieldset>
+
           <fieldset className="flex flex-col gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">
             <legend className="text-sm font-semibold text-slate-900 dark:text-slate-100">
               IDM Schema Overrides (Optional)
@@ -866,6 +989,93 @@ export function TenantSettingsClient({
                 />
               </div>
             </div>
+          </fieldset>
+
+          <fieldset className="flex flex-col gap-3 border-t border-slate-100 pt-5 dark:border-slate-800">
+            <legend className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Correlated Debug Log Sources
+            </legend>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              <code className="font-mono">am-authentication</code> is always queried to reconstruct
+              journey steps. Choose which debug streams are pulled in Pass 2 for errors and
+              execution context.
+            </p>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'primary').map((opt) => {
+                const checked = form.logSources.includes(opt.id);
+                return (
+                  <label
+                    key={opt.id}
+                    className={`flex cursor-pointer items-start gap-3 rounded-xl border p-3 transition-colors ${
+                      checked
+                        ? opt.category === 'idm'
+                          ? 'border-teal-500 bg-teal-50/70 dark:border-teal-600 dark:bg-teal-950/30'
+                          : 'border-blue-500 bg-blue-50/70 dark:border-blue-600 dark:bg-blue-950/30'
+                        : 'border-slate-200 bg-white hover:bg-slate-50 dark:border-slate-800 dark:bg-slate-950/40 dark:hover:bg-slate-900'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      name={`logSource-${opt.id}`}
+                      checked={checked}
+                      onChange={() => toggleLogSource(opt.id)}
+                      className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="font-mono text-xs font-semibold text-slate-900 dark:text-slate-100">
+                          {opt.shortLabel}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+                        {opt.description}
+                      </p>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+
+            <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
+              <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
+                Optional narrow sub-sources ({form.logSources.filter((s) => s !== 'am-everything' && s !== 'idm-everything').length} selected)
+              </summary>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'advanced').map((opt) => {
+                  const checked = form.logSources.includes(opt.id);
+                  return (
+                    <label
+                      key={opt.id}
+                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                    >
+                      <input
+                        type="checkbox"
+                        name={`logSource-${opt.id}`}
+                        checked={checked}
+                        onChange={() => toggleLogSource(opt.id)}
+                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                      />
+                      <div>
+                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                          {opt.shortLabel}
+                        </span>
+                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          {opt.description}
+                        </p>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </details>
+
+            {form.logSources.length === 0 ? (
+              <p className="text-xs text-amber-700 dark:text-amber-300">
+                No debug log sources selected. Runs will still reconstruct steps from{' '}
+                <code className="font-mono">am-authentication</code>, without Pass 2 debug logs.
+              </p>
+            ) : null}
           </fieldset>
 
           <fieldset className="flex flex-col gap-4 border-t border-slate-100 pt-5 dark:border-slate-800">

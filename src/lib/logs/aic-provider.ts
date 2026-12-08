@@ -17,6 +17,11 @@ import type {
   LogProvider,
   SearchRunsParams,
 } from './provider';
+import {
+  isIdmLogSource,
+  resolveTenantLogSources,
+  type DebugLogSource,
+} from './sources';
 
 export const MAX_LOG_PAGES = 5;
 export const DEFAULT_LOG_PAGE_SIZE = 1000;
@@ -43,7 +48,7 @@ function buildSingleOrGroupFilter(clauses: string[]): string {
 
 async function queryMonitoringLogs(
   tenant: TenantWithSecrets,
-  source: 'am-authentication' | 'am-everything',
+  source: 'am-authentication' | DebugLogSource,
   chunk: TimeWindowChunk,
   queryFilter?: string,
   maxPages = MAX_LOG_PAGES,
@@ -92,9 +97,14 @@ async function queryMonitoringLogs(
     const items = Array.isArray(data.result) ? data.result : [];
     for (const item of items) {
       if (item && typeof item === 'object' && !Array.isArray(item)) {
-        collected.push(item as RawAicLogEvent);
+        const record = item as RawAicLogEvent;
+        if (typeof record.source === 'string' && record.source.trim().length > 0) {
+          collected.push(record);
+        } else {
+          collected.push({ source, ...record });
+        }
       } else if (typeof item === 'string') {
-        collected.push({ payload: item });
+        collected.push({ source, payload: item });
       }
     }
 
@@ -280,29 +290,49 @@ export class AicLogProvider implements LogProvider {
       trackingId: cleanTrackingId,
     });
     const txIds = preliminary.run.transactionIds;
+    const debugSources =
+      params.debugSources !== undefined
+        ? resolveTenantLogSources(params.debugSources)
+        : resolveTenantLogSources(this.tenant.logSources);
     const debugEvents: RawAicLogEvent[] = [];
 
-    if (txIds.length > 0) {
+    if (txIds.length > 0 && debugSources.length > 0) {
       const debugChunks = computeDebugChunks(authEvents, chunks);
-      for (let i = 0; i < txIds.length; i += TRANSACTION_BATCH_SIZE) {
-        const batch = txIds.slice(i, i + TRANSACTION_BATCH_SIZE);
-        const txFilter = buildSingleOrGroupFilter(
-          batch.map((tx) => `/payload/transactionId eq "${escapeCrestFilterValue(tx)}"`),
-        );
-        for (const chunk of debugChunks) {
-          const logs = await queryMonitoringLogs(
-            this.tenant,
-            'am-everything',
-            chunk,
-            txFilter,
-          );
-          debugEvents.push(...logs);
-        }
+      const sourceResults = await Promise.all(
+        debugSources.map(async (source) => {
+          const collectedForSource: RawAicLogEvent[] = [];
+          const usePrefixMatch = isIdmLogSource(source);
+          for (let i = 0; i < txIds.length; i += TRANSACTION_BATCH_SIZE) {
+            const batch = txIds.slice(i, i + TRANSACTION_BATCH_SIZE);
+            const txFilter = buildSingleOrGroupFilter(
+              batch.map((tx) => {
+                const escaped = escapeCrestFilterValue(tx);
+                return usePrefixMatch
+                  ? `/payload/transactionId sw "${escaped}"`
+                  : `/payload/transactionId eq "${escaped}"`;
+              }),
+            );
+            for (const chunk of debugChunks) {
+              const logs = await queryMonitoringLogs(
+                this.tenant,
+                source,
+                chunk,
+                txFilter,
+              );
+              collectedForSource.push(...logs);
+            }
+          }
+          return collectedForSource;
+        }),
+      );
+      for (const logs of sourceResults) {
+        debugEvents.push(...logs);
       }
     }
 
     const rawTrace = reconstructRunTrace(authEvents, debugEvents, {
       trackingId: cleanTrackingId,
+      queriedDebugSources: debugSources,
     });
     return redactTraceForRole(rawTrace, params.role);
   }

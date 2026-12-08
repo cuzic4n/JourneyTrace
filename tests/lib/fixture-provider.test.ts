@@ -171,7 +171,19 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     expect(failingStep!.isFailure).toBe(true);
     expect(failingStep!.debugLogs.length).toBeGreaterThan(0);
     expect(failingStep!.debugLogs.some((l) => l.rawPayload !== undefined)).toBe(true);
+    expect(failingStep!.debugLogs.map((l) => l.logSource)).toEqual(
+      expect.arrayContaining(['am-everything', 'idm-everything']),
+    );
     expect(JSON.stringify(failingStep!.debugLogs)).toContain('StandardScriptEngine.java');
+
+    const amOnlyDemoTrace = await provider.getRunTrace({
+      trackingId: 'trk-demo-script-fail-001',
+      role: 'iam_engineer',
+      debugSources: ['am-everything'],
+    });
+    const amOnlyStep = amOnlyDemoTrace.steps.find((s) => s.nodeId === 'node-script-device-risk');
+    expect(amOnlyDemoTrace.queriedDebugSources).toEqual(['am-everything']);
+    expect(amOnlyStep!.debugLogs.every((l) => l.logSource === 'am-everything')).toBe(true);
 
     // Verify all 3 runs' nodeIds, nodeTypes, and outcomes align with ComplexLoginJourney or MFA_Chooser_SubTree
     for (const trackingId of [

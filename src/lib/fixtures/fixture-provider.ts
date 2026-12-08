@@ -17,6 +17,10 @@ import type {
   SearchRunsParams,
 } from '@/lib/logs/provider';
 import {
+  DEFAULT_DEBUG_LOG_SOURCES,
+  resolveTenantLogSources,
+} from '@/lib/logs/sources';
+import {
   buildDemoUserSnapshot,
   DEMO_ALICE_USER,
   DEMO_SAFE_TENANT,
@@ -125,9 +129,19 @@ export class FixtureLogProvider implements LogProvider {
       });
     }
 
+    const activeSources =
+      params.debugSources !== undefined
+        ? resolveTenantLogSources(params.debugSources)
+        : [...DEFAULT_DEBUG_LOG_SOURCES];
+    const activeSourceSet = new Set<string>(activeSources);
+
     const { authEvents, debugEvents } = getDemoRawLogDataset();
-    const trace = reconstructRunTrace(authEvents, debugEvents, {
+    const filteredDebugEvents = debugEvents.filter(
+      (ev) => typeof ev.source === 'string' && activeSourceSet.has(ev.source),
+    );
+    const trace = reconstructRunTrace(authEvents, filteredDebugEvents, {
       trackingId: cleanTrackingId,
+      queriedDebugSources: activeSources,
     });
 
     if (trace.steps.length === 0) {

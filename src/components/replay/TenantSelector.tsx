@@ -13,6 +13,12 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID } from '@/lib/aic/constants';
+import {
+  ALLOWED_DEBUG_LOG_SOURCES,
+  DEFAULT_DEBUG_LOG_SOURCES,
+  resolveTenantLogSources,
+  type DebugLogSource,
+} from '@/lib/logs/sources';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import {
   evaluateTenantSchedule,
@@ -30,6 +36,8 @@ interface TenantSelectorProps {
   tenants: SerializedTenant[];
   selectedTenantId: string;
   onSelectTenant: (tenantId: string) => void;
+  activeDebugSources?: DebugLogSource[];
+  onToggleDebugSource?: (source: DebugLogSource) => void;
   asleepError: TenantAsleepBannerState | null;
   onDismissAsleepError?: () => void;
   onSwitchToDemo?: () => void;
@@ -92,6 +100,8 @@ export function TenantSelector({
   tenants,
   selectedTenantId,
   onSelectTenant,
+  activeDebugSources,
+  onToggleDebugSource,
   asleepError,
   onDismissAsleepError,
   onSwitchToDemo,
@@ -188,9 +198,22 @@ export function TenantSelector({
   const hasDemoFallback =
     !isDemo && tenants.some((t) => t.id === DEMO_TENANT_ID || t.isDemo) && onSwitchToDemo;
 
+  const tenantDefaultSources = selectedTenant
+    ? resolveTenantLogSources(selectedTenant.logSources)
+    : [...DEFAULT_DEBUG_LOG_SOURCES];
+  const effectiveActiveSources = activeDebugSources ?? tenantDefaultSources;
+  const displayedSources = ALLOWED_DEBUG_LOG_SOURCES.filter(
+    (src) =>
+      src === 'am-everything' ||
+      src === 'idm-everything' ||
+      tenantDefaultSources.includes(src) ||
+      effectiveActiveSources.includes(src),
+  );
+
   return (
     <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-3">
         <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-2.5 sm:flex-initial">
           <label
             htmlFor="workbench-tenant-select"
@@ -269,6 +292,52 @@ export function TenantSelector({
             </span>
           ) : null}
         </div>
+        </div>
+
+        {onToggleDebugSource ? (
+          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Log Sources
+            </span>
+            <span
+              className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+              title="Always queried to discover journey runs and steps"
+            >
+              am-authentication (steps)
+            </span>
+            {displayedSources.map((src) => {
+              const active = effectiveActiveSources.includes(src);
+              const isIdm = src.startsWith('idm-');
+              return (
+                <button
+                  key={src}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onToggleDebugSource(src)}
+                  className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                    active
+                      ? isIdm
+                        ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200'
+                        : 'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-200'
+                      : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      active
+                        ? isIdm
+                          ? 'bg-teal-500'
+                          : 'bg-blue-500'
+                        : 'bg-slate-300 dark:bg-slate-700'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span>{src}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
 
       {showAsleepBanner ? (

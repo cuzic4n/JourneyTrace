@@ -11,6 +11,7 @@ import {
   DEMO_SAFE_TENANT,
   DEMO_SCHEDULE_STATUS,
 } from '@/lib/fixtures/fixture-provider';
+import { debugLogSourcesSchema } from '@/lib/logs/sources';
 import { createTenant, listTenantsSafe } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule, tenantScheduleSchema } from '@/lib/tenants/schedule';
 
@@ -29,6 +30,7 @@ const createTenantBodySchema = z.object({
   emailAttribute: z.string().trim().max(120).nullable().optional(),
   isActive: z.boolean().optional(),
   schedule: tenantScheduleSchema.nullable().optional(),
+  logSources: debugLogSourcesSchema.nullable().optional(),
 });
 
 export async function GET() {

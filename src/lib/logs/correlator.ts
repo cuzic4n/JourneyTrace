@@ -8,6 +8,7 @@ import type {
   JourneyTrace,
   JourneyTraceStep,
 } from './provider';
+import { isDebugLogSource, type DebugLogSource } from './sources';
 
 export { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID };
 
@@ -431,11 +432,11 @@ function extractTxFromPlaintext(text: string): string {
   if (bracketTx?.[1]) {
     return bracketTx[1].trim();
   }
-  const kvTx = /(?:transactionId|txId)\s*[=:]\s*([A-Za-z0-9._-]+)/i.exec(text);
+  const kvTx = /(?:transactionId|txId)\s*[=:]\s*([A-Za-z0-9._/-]+)/i.exec(text);
   if (kvTx?.[1]) {
-    return kvTx[1].trim();
+    return kvTx[1].replace(/[.,;)]+$/, '').trim();
   }
-  const bracketId = /\[(tx-[A-Za-z0-9._-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-\d+)?)\]/i.exec(
+  const bracketId = /\[(tx-[A-Za-z0-9._/-]+|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:-\d+)?(?:\/\d+)*)\]/i.exec(
     text,
   );
   return bracketId?.[1]?.trim() ?? '';
@@ -456,6 +457,13 @@ function extractTimestampFromPlaintext(text: string): string {
   const isoMatch =
     /\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})/.exec(text);
   return isoMatch ? isoMatch[0] : '';
+}
+
+function matchesStepTransactionId(logTx: string, stepTx: string): boolean {
+  if (!logTx || !stepTx) {
+    return false;
+  }
+  return logTx === stepTx || logTx.startsWith(`${stepTx}/`);
 }
 
 function parseDebugLogEntry(raw: unknown): CorrelatedDebugLog | null {
@@ -491,7 +499,11 @@ function parseDebugLogEntry(raw: unknown): CorrelatedDebugLog | null {
 
   const record = raw as Record<string, unknown>;
   const outerTimestamp = normalizeIsoTimestamp(record.timestamp).iso;
-  const outerSource = pickString(record, 'source', 'logger') ?? 'am-everything';
+  const rawOuterSource = pickString(record, 'source');
+  const logSource: DebugLogSource | undefined = isDebugLogSource(rawOuterSource)
+    ? rawOuterSource
+    : undefined;
+  const outerSource = rawOuterSource ?? pickString(record, 'logger') ?? 'am-everything';
 
   if (typeof record.payload === 'string') {
     const trimmedPayload = record.payload.trim();
@@ -522,6 +534,7 @@ function parseDebugLogEntry(raw: unknown): CorrelatedDebugLog | null {
         pickString(record, 'level', 'severity') ?? extractLevelFromPlaintext(trimmedPayload)
       ).toUpperCase(),
       source: outerSource,
+      ...(logSource ? { logSource } : {}),
       transactionId:
         pickString(record, 'transactionId', 'txId') ?? extractTxFromPlaintext(trimmedPayload),
       message: trimmedPayload,
@@ -533,26 +546,74 @@ function parseDebugLogEntry(raw: unknown): CorrelatedDebugLog | null {
   const body = Object.keys(payloadObj).length > 0 ? payloadObj : record;
   const contextObj = asRecord(body.context);
   const mdcObj = asRecord(body.mdc);
+  const responseObj = asRecord(body.response);
+  const responseDetailObj = asRecord(responseObj.detail);
+  const bodyDetailObj = asRecord(body.detail);
 
   const baseMessage =
     pickString(body, 'message', 'msg') ?? pickString(record, 'message', 'msg') ?? '';
   const exceptionText =
     pickString(body, 'exception', 'stackTrace') ??
     pickString(record, 'exception', 'stackTrace') ??
+    pickString(responseDetailObj, 'exception') ??
     '';
 
+  const statusCode =
+    typeof responseObj.statusCode === 'number'
+      ? responseObj.statusCode
+      : typeof body.statusCode === 'number'
+        ? body.statusCode
+        : null;
+  const statusText = (
+    pickString(responseObj, 'status') ??
+    pickString(body, 'status') ??
+    ''
+  ).toUpperCase();
+  const explicitLevel = pickString(body, 'level', 'severity') ?? pickString(record, 'level', 'severity');
+  const inferredStatusFailure =
+    statusText === 'FAILED' ||
+    statusText === 'FAILURE' ||
+    statusText === 'ERROR' ||
+    (statusCode !== null && statusCode >= 400);
+
   const level = (
-    pickString(body, 'level', 'severity') ??
-    pickString(record, 'level', 'severity') ??
-    extractLevelFromPlaintext(baseMessage || exceptionText)
+    explicitLevel ??
+    (inferredStatusFailure
+      ? 'ERROR'
+      : baseMessage || exceptionText
+        ? extractLevelFromPlaintext(baseMessage || exceptionText)
+        : 'INFO')
   ).toUpperCase();
 
+  const payloadSource = pickString(body, 'source');
+  const resolvedLogSource: DebugLogSource | undefined =
+    logSource ?? (isDebugLogSource(payloadSource) ? payloadSource : undefined);
   const source =
     pickString(body, 'logger', 'source', 'component') ?? outerSource;
 
   let message = baseMessage;
-  if (exceptionText && !baseMessage.includes(exceptionText)) {
-    message = baseMessage ? `${baseMessage}\n${exceptionText}` : exceptionText;
+  if (!message) {
+    const idmOperation =
+      pickString(body, 'operation', 'action') ?? pickString(asRecord(body.request), 'operation');
+    const idmObjectId =
+      pickString(body, 'objectId', 'resourceName') ??
+      pickString(asRecord(body.request), 'resourceName');
+    const idmDetailMessage =
+      pickString(responseDetailObj, 'message', 'reason', 'error') ??
+      pickString(bodyDetailObj, 'message', 'reason', 'error');
+    if (idmOperation || idmObjectId || idmDetailMessage || statusCode !== null) {
+      const targetPart = [idmOperation, idmObjectId].filter(Boolean).join(' ');
+      const statusPart = [statusCode !== null ? String(statusCode) : null, statusText || null]
+        .filter(Boolean)
+        .join(' ');
+      const prefix = targetPart
+        ? `IDM ${targetPart}${statusPart ? ` (${statusPart})` : ''}`
+        : `IDM${statusPart ? ` (${statusPart})` : ''}`;
+      message = idmDetailMessage ? `${prefix}: ${idmDetailMessage}` : prefix;
+    }
+  }
+  if (exceptionText && !message.includes(exceptionText)) {
+    message = message ? `${message}\n${exceptionText}` : exceptionText;
   }
   if (!message) {
     message =
@@ -576,6 +637,7 @@ function parseDebugLogEntry(raw: unknown): CorrelatedDebugLog | null {
     timestamp,
     level,
     source,
+    ...(resolvedLogSource ? { logSource: resolvedLogSource } : {}),
     transactionId,
     message,
     rawPayload: raw,
@@ -598,7 +660,7 @@ function attachDebugLogsToSteps(
     if (!parsed || !parsed.transactionId) {
       continue;
     }
-    const dedupKey = `${parsed.timestamp}|${parsed.level}|${parsed.transactionId}|${parsed.message}`;
+    const dedupKey = `${parsed.timestamp}|${parsed.level}|${parsed.logSource ?? parsed.source}|${parsed.transactionId}|${parsed.message}`;
     if (seenLogKeys.has(dedupKey)) {
       continue;
     }
@@ -613,12 +675,16 @@ function attachDebugLogsToSteps(
   });
 
   for (const log of parsedLogs) {
-    const candidateIndices: number[] = [];
+    const exactIndices: number[] = [];
+    const prefixIndices: number[] = [];
     for (let i = 0; i < steps.length; i++) {
       if (steps[i].transactionId === log.transactionId) {
-        candidateIndices.push(i);
+        exactIndices.push(i);
+      } else if (matchesStepTransactionId(log.transactionId, steps[i].transactionId)) {
+        prefixIndices.push(i);
       }
     }
+    const candidateIndices = exactIndices.length > 0 ? exactIndices : prefixIndices;
     if (candidateIndices.length === 0) {
       continue;
     }
@@ -643,13 +709,14 @@ function attachDebugLogsToSteps(
 }
 
 /**
- * Reconstructs an ordered `JourneyTrace` from `am-authentication` and `am-everything` events
- * sharing one `trackingId`, stitching multi-`transactionId` steps and pre-username nodes.
+ * Reconstructs an ordered `JourneyTrace` from `am-authentication` and correlated debug log events
+ * (`am-everything`, `idm-everything`, etc.) sharing one `trackingId`, stitching multi-`transactionId`
+ * steps and pre-username nodes.
  */
 export function reconstructRunTrace(
   authEvents: RawAicLogEvent[],
   debugEvents: RawAicLogEvent[] = [],
-  options?: { trackingId?: string; role?: UserRole },
+  options?: { trackingId?: string; role?: UserRole; queriedDebugSources?: DebugLogSource[] },
 ): JourneyTrace {
   const requestedTrackingId = options?.trackingId?.trim();
   const normalizedAll = authEvents
@@ -674,6 +741,9 @@ export function reconstructRunTrace(
     run,
     steps,
     redactedForRole: options?.role ?? 'iam_engineer',
+    ...(options?.queriedDebugSources
+      ? { queriedDebugSources: [...options.queriedDebugSources] }
+      : {}),
   };
 
   return options?.role ? redactTraceForRole(trace, options.role) : trace;
@@ -776,10 +846,14 @@ export function redactTraceForRole(trace: JourneyTrace, role: UserRole): Journey
         timestamp: log.timestamp,
         level: log.level,
         source: log.source,
+        ...(log.logSource ? { logSource: log.logSource } : {}),
         transactionId: log.transactionId,
         message: sanitizeDebugMessageForTier2(log.message),
       })),
     })),
     redactedForRole: role,
+    ...(trace.queriedDebugSources
+      ? { queriedDebugSources: [...trace.queriedDebugSources] }
+      : {}),
   };
 }

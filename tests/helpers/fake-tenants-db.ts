@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '@/db/schema';
 import type { Database } from '@/db';
 import type { TenantScheduleRecord, UserRole } from '@/db/schema';
+import type { DebugLogSource } from '@/lib/logs/sources';
 
 export interface StoredUser {
   id: string;
@@ -34,6 +35,7 @@ export interface StoredTenant {
   email_attribute: string | null;
   is_active: boolean;
   schedule_json: TenantScheduleRecord | null;
+  log_sources?: DebugLogSource[] | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -92,12 +94,12 @@ function formatCell(value: unknown): unknown {
   return value;
 }
 
-function parseJsonColumn(value: unknown): TenantScheduleRecord | null {
+function parseJsonColumn<T = TenantScheduleRecord>(value: unknown): T | null {
   if (value === null || value === undefined) return null;
   if (typeof value === 'string') {
-    return JSON.parse(value) as TenantScheduleRecord;
+    return JSON.parse(value) as T;
   }
-  return value as TenantScheduleRecord;
+  return value as T;
 }
 
 function projectRow(
@@ -343,6 +345,7 @@ export function createFakeTenantsDb(): { db: Database; state: FakeTenantsState }
           email_attribute: null,
           is_active: true,
           schedule_json: null,
+          log_sources: null,
           created_by: null,
           created_at: now,
           updated_at: now,
@@ -359,6 +362,8 @@ export function createFakeTenantsDb(): { db: Database; state: FakeTenantsState }
             const val = params[paramIdx];
             if (col === 'schedule_json') {
               record[col] = parseJsonColumn(val);
+            } else if (col === 'log_sources') {
+              record[col] = parseJsonColumn<DebugLogSource[]>(val);
             } else if (col === 'created_at' || col === 'updated_at') {
               record[col] = toTimestamp(val);
             } else {
@@ -465,6 +470,8 @@ export function createFakeTenantsDb(): { db: Database; state: FakeTenantsState }
 
           if (col === 'schedule_json') {
             (existing as unknown as Record<string, unknown>)[col] = parseJsonColumn(newVal);
+          } else if (col === 'log_sources') {
+            (existing as unknown as Record<string, unknown>)[col] = parseJsonColumn<DebugLogSource[]>(newVal);
           } else if (col === 'updated_at' || col === 'created_at') {
             (existing as unknown as Record<string, unknown>)[col] = toTimestamp(newVal);
           } else {

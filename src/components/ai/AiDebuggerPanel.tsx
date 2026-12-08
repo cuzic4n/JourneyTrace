@@ -31,6 +31,7 @@ import type {
 } from '@/lib/ai/model';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { JourneyTrace } from '@/lib/logs/provider';
+import type { DebugLogSource } from '@/lib/logs/sources';
 
 const MODEL_STORAGE_KEY = 'pingy.ai.model';
 
@@ -55,6 +56,7 @@ export interface AiDebuggerPanelProps {
   activeStepIndex: number | null;
   beginTime?: string;
   endTime?: string;
+  debugSources?: DebugLogSource[];
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
 
@@ -146,6 +148,7 @@ interface AiDebuggerChatSessionProps {
   endTime?: string;
   selectedProvider?: AiProvider;
   selectedModel?: string;
+  debugSources?: DebugLogSource[];
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
 
@@ -161,6 +164,7 @@ function AiDebuggerChatSession({
   endTime,
   selectedProvider,
   selectedModel,
+  debugSources,
   onTenantAsleep,
 }: AiDebuggerChatSessionProps) {
   const inputId = useId();
@@ -180,6 +184,7 @@ function AiDebuggerChatSession({
           endTime,
           selectedNodeId,
           activeStepIndex,
+          ...(debugSources !== undefined ? { debugSources } : {}),
           ...(selectedProvider ? { provider: selectedProvider } : {}),
           ...(selectedModel ? { model: selectedModel } : {}),
         },
@@ -192,6 +197,7 @@ function AiDebuggerChatSession({
       endTime,
       selectedNodeId,
       activeStepIndex,
+      debugSources,
       selectedProvider,
       selectedModel,
     ],
@@ -668,6 +674,7 @@ export function AiDebuggerPanel({
   activeStepIndex,
   beginTime,
   endTime,
+  debugSources,
   onTenantAsleep,
 }: AiDebuggerPanelProps) {
   const [modelsCatalog, setModelsCatalog] = useState<AvailableAiModelsResponse | null>(null);
@@ -784,6 +791,7 @@ export function AiDebuggerPanel({
           endTime={endTime}
           selectedProvider={activeSelection?.provider}
           selectedModel={activeSelection?.id}
+          debugSources={debugSources}
           onTenantAsleep={onTenantAsleep}
         />
       )}

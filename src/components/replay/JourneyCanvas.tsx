@@ -388,8 +388,9 @@ export function JourneyCanvas({
               <span>1. Two-Pass Log Pull</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Correlates <code className="font-mono">am-authentication</code> &amp;{' '}
-              <code className="font-mono">am-everything</code> without storing tenant logs.
+              Correlates <code className="font-mono">am-authentication</code>,{' '}
+              <code className="font-mono">am-everything</code> &amp;{' '}
+              <code className="font-mono">idm-everything</code> without storing tenant logs.
             </p>
           </div>
           <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">

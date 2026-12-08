@@ -431,4 +431,47 @@ describe('tenants API routes', () => {
     );
     expect(badRes.status).toBe(400);
   });
+
+  it('defaults logSources to [am-everything, idm-everything], persists custom logSources including [], and rejects invalid sources with 400', async () => {
+    await createUserAndLogin('iam_engineer', 'admin@example.com');
+
+    // Default when omitted
+    const defaultCreateRes = await tenantsPost(
+      makeJsonRequest('http://localhost:3000/api/tenants', 'POST', VALID_TENANT_PAYLOAD),
+    );
+    expect(defaultCreateRes.status).toBe(201);
+    const { tenant: defaultTenant } = await defaultCreateRes.json();
+    expect(defaultTenant.logSources).toEqual(['am-everything', 'idm-everything']);
+
+    // Custom subset + narrow sub-source via PATCH
+    const patchRes = await tenantPatch(
+      makeJsonRequest(`http://localhost:3000/api/tenants/${defaultTenant.id}`, 'PATCH', {
+        logSources: ['idm-everything', 'idm-activity', 'idm-everything'],
+      }),
+      { params: Promise.resolve({ id: defaultTenant.id }) },
+    );
+    expect(patchRes.status).toBe(200);
+    const patchedBody = await patchRes.json();
+    expect(patchedBody.tenant.logSources).toEqual(['idm-everything', 'idm-activity']);
+
+    // Empty array preserved (not reverted to defaults)
+    const emptyPatchRes = await tenantPatch(
+      makeJsonRequest(`http://localhost:3000/api/tenants/${defaultTenant.id}`, 'PATCH', {
+        logSources: [],
+      }),
+      { params: Promise.resolve({ id: defaultTenant.id }) },
+    );
+    expect(emptyPatchRes.status).toBe(200);
+    const emptyBody = await emptyPatchRes.json();
+    expect(emptyBody.tenant.logSources).toEqual([]);
+
+    // Invalid log source name rejected with 400
+    const badSourcePost = await tenantsPost(
+      makeJsonRequest('http://localhost:3000/api/tenants', 'POST', {
+        ...VALID_TENANT_PAYLOAD,
+        logSources: ['am-everything', 'invalid-source'],
+      }),
+    );
+    expect(badSourcePost.status).toBe(400);
+  });
 });

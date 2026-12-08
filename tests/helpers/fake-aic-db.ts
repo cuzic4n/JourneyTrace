@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/node-postgres';
 import * as schema from '@/db/schema';
 import type { Database } from '@/db';
 import type { TenantScheduleRecord, UserRole } from '@/db/schema';
+import type { DebugLogSource } from '@/lib/logs/sources';
 
 export interface StoredUser {
   id: string;
@@ -34,6 +35,7 @@ export interface StoredTenant {
   email_attribute: string | null;
   is_active: boolean;
   schedule_json: TenantScheduleRecord | null;
+  log_sources?: DebugLogSource[] | null;
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -351,6 +353,7 @@ export function createFakeAicDb(): { db: Database; state: FakeAicState } {
           email_attribute: null,
           is_active: true,
           schedule_json: null,
+          log_sources: null,
           created_by: null,
           created_at: now,
           updated_at: now,
@@ -366,6 +369,8 @@ export function createFakeAicDb(): { db: Database; state: FakeAicState } {
             const val = params[Number(paramMatch[1]) - 1];
             if (col === 'schedule_json') {
               record[col] = val == null ? null : parseJsonValue<TenantScheduleRecord>(val);
+            } else if (col === 'log_sources') {
+              record[col] = val == null ? null : parseJsonValue<DebugLogSource[]>(val);
             } else if (col === 'created_at' || col === 'updated_at') {
               record[col] = toTimestamp(val);
             } else {

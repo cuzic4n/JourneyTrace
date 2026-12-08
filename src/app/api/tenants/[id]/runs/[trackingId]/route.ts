@@ -7,6 +7,7 @@ import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
 import type { LogProvider } from '@/lib/logs/provider';
+import { parseDebugSourcesQueryParam } from '@/lib/logs/sources';
 import {
   assertTenantActiveForLiveCall,
   getTenantWithSecrets,
@@ -27,6 +28,10 @@ export async function GET(request: Request, context: RouteContext) {
     const url = new URL(request.url);
     const beginTimeParam = url.searchParams.get('beginTime')?.trim() || undefined;
     const endTimeParam = url.searchParams.get('endTime')?.trim() || undefined;
+    const debugSourcesParam = parseDebugSourcesQueryParam(url.searchParams.get('debugSources'));
+    if (!debugSourcesParam.ok) {
+      throw new HttpRequestError(400, debugSourcesParam.error, 'INVALID_LOG_SOURCE');
+    }
 
     const window = resolveTimeWindow({
       beginTime: beginTimeParam,
@@ -53,6 +58,9 @@ export async function GET(request: Request, context: RouteContext) {
       role: actor.role,
       beginTime: window.beginTime,
       endTime: window.endTime,
+      ...(debugSourcesParam.sources !== undefined
+        ? { debugSources: debugSourcesParam.sources }
+        : {}),
     });
 
     const trace = redactTraceForRole(rawTrace, actor.role);

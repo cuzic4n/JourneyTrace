@@ -8,6 +8,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { DebugLogSource } from '@/lib/logs/sources';
 
 export const userRoleEnum = pgEnum('user_role', ['iam_engineer', 'tier2_support']);
 
@@ -70,6 +71,7 @@ export const tenants = pgTable('tenants', {
   emailAttribute: text('email_attribute'),
   isActive: boolean('is_active').notNull().default(true),
   scheduleJson: jsonb('schedule_json').$type<TenantScheduleRecord | null>(),
+  logSources: jsonb('log_sources').$type<DebugLogSource[] | null>(),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),

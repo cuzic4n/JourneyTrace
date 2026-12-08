@@ -35,6 +35,7 @@ import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
 import type { LogProvider } from '@/lib/logs/provider';
+import { debugLogSourcesSchema } from '@/lib/logs/sources';
 import {
   assertTenantActiveForLiveCall,
   getTenantWithSecrets,
@@ -54,6 +55,7 @@ const aiDebugRequestSchema = z.object({
   activeStepIndex: z.number().int().min(0).nullable().optional(),
   provider: z.enum(['google', 'openai', 'anthropic']).optional(),
   model: z.string().trim().min(1).max(120).optional(),
+  debugSources: debugLogSourcesSchema.optional(),
   messages: z.array(z.unknown()).min(1, 'At least one chat message is required'),
 });
 
@@ -152,6 +154,7 @@ export async function POST(request: Request) {
       role: actor.role,
       beginTime: window.beginTime,
       endTime: window.endTime,
+      ...(parsed.debugSources !== undefined ? { debugSources: parsed.debugSources } : {}),
     });
     const trace = redactTraceForRole(rawTrace, actor.role);
 

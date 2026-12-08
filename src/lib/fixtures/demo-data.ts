@@ -7,6 +7,7 @@ import {
   DEMO_TENANT_ID,
 } from '@/lib/aic/constants';
 import type { RawAicLogEvent } from '@/lib/logs/correlator';
+import { DEFAULT_DEBUG_LOG_SOURCES } from '@/lib/logs/sources';
 import type { SafeTenant } from '@/lib/tenants/repository';
 
 export { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID };
@@ -27,6 +28,7 @@ export const DEMO_SAFE_TENANT: SafeTenant = {
   emailAttribute: 'mail',
   isActive: true,
   schedule: null,
+  logSources: [...DEFAULT_DEBUG_LOG_SOURCES],
   createdBy: null,
   createdAt: new Date('2026-12-07T00:00:00.000Z'),
   updatedAt: new Date('2026-12-07T00:00:00.000Z'),
@@ -759,6 +761,25 @@ export function getDemoRawLogDataset(anchorMs: number = resolveDemoAnchorMs()): 
           deviceProfile: null,
           ipReputation: 'clean',
           internalDiagnosticToken: 'demo-diag-ctx-9f3a',
+        },
+      },
+    },
+    {
+      timestamp: iso(r1 + 3500),
+      source: 'idm-everything',
+      payload: {
+        timestamp: iso(r1 + 3500),
+        level: 'WARN',
+        eventName: 'AM-NODE-IDM-QUERY',
+        logger: 'org.forgerock.openidm.managed.ManagedObjectSet',
+        transactionId: 'tx-demo-001-2/0',
+        operation: 'READ',
+        objectId: 'managed/alpha_user/usr-alice-001',
+        message:
+          "IDM managed object lookup for managed/alpha_user/usr-alice-001 returned no 'deviceProfile' attribute (attribute absent on user profile)",
+        response: {
+          status: 'SUCCESSFUL',
+          statusCode: 200,
         },
       },
     },

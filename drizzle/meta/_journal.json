@@ -8,6 +8,13 @@
       "when": 1796714193436,
       "tag": "0001_initial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796748000000,
+      "tag": "0002_tenant_log_sources",
+      "breakpoints": true
     }
   ]
 }

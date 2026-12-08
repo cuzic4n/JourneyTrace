@@ -110,7 +110,7 @@ function resolveOtherRunsWindow(trace: JourneyTrace): { beginTime?: string; endT
 
 /**
  * Builds the read-only Vercel AI SDK v6 toolset for the AI Debugger, strictly
- * gating `get_node_script_source` and raw `am-everything` payloads to `iam_engineer`.
+ * gating `get_node_script_source` and raw debug payloads (`am-everything` / `idm-everything`) to `iam_engineer`.
  */
 export function createDebuggerTools(ctx: DebuggerToolsContext) {
   const canInspectSensitive = canViewSensitiveDetails(ctx.user.role);
@@ -177,7 +177,7 @@ export function createDebuggerTools(ctx: DebuggerToolsContext) {
 
   const getStepLogsTool = tool({
     description:
-      'Inspect a specific trace step and its correlated am-everything debug logs by 1-based stepIndex. Raw debug payloads are included only for iam_engineer.',
+      'Inspect a specific trace step and its correlated debug logs across configured PingOne AIC log sources (am-everything, idm-everything, etc.) by 1-based stepIndex. Raw debug payloads are included only for iam_engineer.',
     inputSchema: z.object({
       stepIndex: z
         .number()
@@ -205,6 +205,7 @@ export function createDebuggerTools(ctx: DebuggerToolsContext) {
             timestamp: log.timestamp,
             level: log.level,
             source: log.source,
+            ...(log.logSource ? { logSource: log.logSource } : {}),
             transactionId: log.transactionId,
             message: log.message,
             ...(log.rawPayload !== undefined ? { rawPayload: log.rawPayload } : {}),
@@ -214,6 +215,7 @@ export function createDebuggerTools(ctx: DebuggerToolsContext) {
           timestamp: log.timestamp,
           level: log.level,
           source: log.source,
+          ...(log.logSource ? { logSource: log.logSource } : {}),
           transactionId: log.transactionId,
           message: log.message,
         };

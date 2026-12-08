@@ -490,4 +490,119 @@ describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
     expect(msgs[4]).toContain('Thread[http-nio-8080-exec-3]');
     expect(msgs[4]).toContain('Risk score exceeded threshold');
   });
+
+  it('correlates idm-everything sub-transactions (tx/0, tx/0/1), extracts IDM failure messages, preserves logSource, and redacts openidm stack traces for tier2_support', () => {
+    const authEvents = [
+      {
+        timestamp: '2026-12-07T10:00:01.000Z',
+        source: 'am-authentication',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-3',
+          trackingIds: ['trk-idm'],
+          principal: ['alice'],
+          entries: [
+            {
+              info: {
+                treeName: 'RegistrationJourney',
+                nodeId: 'patch-user-node',
+                displayName: 'Patch Object',
+                nodeType: 'PatchObjectNode',
+                nodeOutcome: 'false',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:02.000Z',
+        source: 'am-authentication',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-30',
+          trackingIds: ['trk-idm'],
+          principal: ['alice'],
+          entries: [
+            {
+              info: {
+                treeName: 'RegistrationJourney',
+                nodeId: 'other-node',
+                displayName: 'Other Step',
+                nodeType: 'PageNode',
+                nodeOutcome: 'outcome',
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const debugEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.900Z',
+        type: 'application/json',
+        source: 'idm-everything',
+        payload: {
+          timestamp: '2026-12-07T10:00:00.900Z',
+          transactionId: 'tx-3/0',
+          operation: 'PATCH',
+          objectId: 'managed/alpha_user/usr-1',
+          response: {
+            status: 'FAILED',
+            statusCode: 400,
+            detail: {
+              message: 'Policy validation failed on telephoneNumber',
+              exception:
+                'org.forgerock.openidm.objset.BadRequestException: Policy validation failed\n\tat org.forgerock.openidm.managed.ManagedObjectSet.update(ManagedObjectSet.java:412)',
+            },
+          },
+          internalIdmSecret: 'IDM_INTERNAL_SECRET_777',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.950Z',
+        type: 'text/plain',
+        source: 'idm-everything',
+        payload:
+          '2026-12-07T10:00:00.950Z WARN transactionId=tx-3/0/1 Sync hook retried downstream target',
+      },
+      {
+        timestamp: '2026-12-07T10:00:01.900Z',
+        type: 'application/json',
+        source: 'idm-everything',
+        payload: {
+          timestamp: '2026-12-07T10:00:01.900Z',
+          level: 'INFO',
+          transactionId: 'tx-30/0',
+          message: 'Distinct transaction tx-30 sub-call must not match tx-3',
+        },
+      },
+    ];
+
+    const engTrace = reconstructRunTrace(authEvents, debugEvents, {
+      trackingId: 'trk-idm',
+      queriedDebugSources: ['am-everything', 'idm-everything'],
+    });
+    expect(engTrace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+    expect(engTrace.steps[0].debugLogs).toHaveLength(2);
+    expect(engTrace.steps[0].debugLogs[0].logSource).toBe('idm-everything');
+    expect(engTrace.steps[0].debugLogs[0].level).toBe('ERROR');
+    expect(engTrace.steps[0].debugLogs[0].transactionId).toBe('tx-3/0');
+    expect(engTrace.steps[0].debugLogs[0].message).toContain('IDM PATCH managed/alpha_user/usr-1 (400 FAILED)');
+    expect(engTrace.steps[0].debugLogs[0].message).toContain('Policy validation failed');
+    expect(engTrace.steps[0].debugLogs[0].message).toContain('ManagedObjectSet.java:412');
+    expect(engTrace.steps[0].debugLogs[1].transactionId).toBe('tx-3/0/1');
+
+    // tx-30/0 must attach only to tx-30, never tx-3
+    expect(engTrace.steps[1].debugLogs).toHaveLength(1);
+    expect(engTrace.steps[1].debugLogs[0].transactionId).toBe('tx-30/0');
+
+    const tier2Trace = redactTraceForRole(engTrace, 'tier2_support');
+    expect(tier2Trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+    expect(tier2Trace.steps[0].debugLogs[0].logSource).toBe('idm-everything');
+    expect('rawPayload' in tier2Trace.steps[0].debugLogs[0]).toBe(false);
+    expect(JSON.stringify(tier2Trace)).not.toContain('IDM_INTERNAL_SECRET_777');
+    expect(JSON.stringify(tier2Trace)).not.toContain('ManagedObjectSet.java:412');
+    expect(JSON.stringify(tier2Trace)).not.toContain('org.forgerock.openidm');
+  });
 });

@@ -13,6 +13,7 @@ import {
   DEMO_SCHEDULE_STATUS,
   DEMO_TENANT_ID,
 } from '@/lib/fixtures/fixture-provider';
+import { debugLogSourcesSchema } from '@/lib/logs/sources';
 import { deleteTenant, getTenantSafe, updateTenant } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule, tenantScheduleSchema } from '@/lib/tenants/schedule';
 
@@ -36,6 +37,7 @@ const updateTenantBodySchema = z.object({
   emailAttribute: z.string().trim().max(120).nullable().optional(),
   isActive: z.boolean().optional(),
   schedule: tenantScheduleSchema.nullable().optional(),
+  logSources: debugLogSourcesSchema.nullable().optional(),
 });
 
 interface RouteContext {

@@ -20,6 +20,11 @@ import type { SessionUser } from '@/lib/auth/session';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import { findSubTreePath } from '@/lib/graph/builder';
 import type { JourneyRunSummary, JourneyTrace } from '@/lib/logs/provider';
+import {
+  ALLOWED_DEBUG_LOG_SOURCES,
+  resolveTenantLogSources,
+  type DebugLogSource,
+} from '@/lib/logs/sources';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { AiDebuggerPanel } from '@/components/ai/AiDebuggerPanel';
 import { JourneyCanvas } from './JourneyCanvas';
@@ -62,12 +67,16 @@ function resolveTraceWindow(
   return searchWindow;
 }
 
-function buildTraceWindowParams(
+function buildTraceUrl(
+  tenantId: string,
   run: JourneyRunSummary,
   searchWindow: { beginTime: string; endTime: string } | null,
+  debugSources: DebugLogSource[],
 ): string {
   const resolved = resolveTraceWindow(run, searchWindow);
-  return resolved ? new URLSearchParams(resolved).toString() : '';
+  const params = new URLSearchParams(resolved ?? undefined);
+  params.set('debugSources', debugSources.length > 0 ? debugSources.join(',') : 'none');
+  return `/api/tenants/${encodeURIComponent(tenantId)}/runs/${encodeURIComponent(run.trackingId)}?${params.toString()}`;
 }
 
 export function WorkbenchClient({
@@ -82,6 +91,12 @@ export function WorkbenchClient({
     if (firstActiveReal) return firstActiveReal.id;
     const demo = initialTenants.find((t) => t.id === DEMO_TENANT_ID || t.isDemo);
     return demo?.id ?? initialTenants[0]?.id ?? DEMO_TENANT_ID;
+  });
+  const [activeDebugSources, setActiveDebugSources] = useState<DebugLogSource[]>(() => {
+    const firstActiveReal = initialTenants.find((t) => !t.isDemo && t.isActive);
+    const demo = initialTenants.find((t) => t.id === DEMO_TENANT_ID || t.isDemo);
+    const initial = firstActiveReal ?? demo ?? initialTenants[0];
+    return resolveTenantLogSources(initial?.logSources);
   });
 
   const [runs, setRuns] = useState<JourneyRunSummary[]>([]);
@@ -172,6 +187,8 @@ export function WorkbenchClient({
     if (nextTenantId === selectedTenantId) return;
     resetRunState();
     setSelectedTenantId(nextTenantId);
+    const nextTenant = initialTenants.find((t) => t.id === nextTenantId);
+    setActiveDebugSources(resolveTenantLogSources(nextTenant?.logSources));
     setDrawerUserSeed(null);
     if (nextTenantId === DEMO_TENANT_ID) {
       void handleLoadDemoInitial(nextTenantId);
@@ -288,8 +305,7 @@ export function WorkbenchClient({
       setAsleepError(null);
       setActiveStepIndex(null);
 
-      const queryStr = buildTraceWindowParams(run, searchWindow);
-      const traceUrl = `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/${encodeURIComponent(run.trackingId)}${queryStr ? `?${queryStr}` : ''}`;
+      const traceUrl = buildTraceUrl(selectedTenant.id, run, searchWindow, activeDebugSources);
       const journeyUrl =
         run.treeName && run.treeName !== 'Unknown'
           ? `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(run.treeName)}`
@@ -388,7 +404,65 @@ export function WorkbenchClient({
         }
       }
     },
-    [selectedTenant, searchWindow, router],
+    [selectedTenant, searchWindow, activeDebugSources, router],
+  );
+
+  const handleToggleDebugSource = useCallback(
+    async (source: DebugLogSource) => {
+      const nextSources = activeDebugSources.includes(source)
+        ? activeDebugSources.filter((s) => s !== source)
+        : ALLOWED_DEBUG_LOG_SOURCES.filter(
+            (s) => s === source || activeDebugSources.includes(s),
+          );
+      setActiveDebugSources(nextSources);
+
+      if (!selectedTenant || !selectedRun) {
+        return;
+      }
+
+      const reqId = ++activeRequestRef.current;
+      setLoadingRun(true);
+      setAsleepError(null);
+      try {
+        const res = await fetch(
+          buildTraceUrl(selectedTenant.id, selectedRun, searchWindow, nextSources),
+        );
+        if (res.status === 401) {
+          router.push('/login');
+          return;
+        }
+        if (reqId !== activeRequestRef.current) return;
+
+        const body = (await res.json().catch(() => ({}))) as {
+          trace?: JourneyTrace;
+          error?: string;
+          code?: string;
+          httpStatus?: number | null;
+        };
+
+        if (res.status === 502 || res.status === 503 || body.code === 'TENANT_ASLEEP') {
+          setAsleepError({
+            message:
+              body.error ?? 'Tenant appears asleep or warming up (~20 min after spin-up).',
+            httpStatus: body.httpStatus ?? res.status,
+            retryLabel: 'Retry Trace Load',
+            onRetry: () => void handleSelectRun(selectedRun),
+          });
+          return;
+        }
+
+        if (res.ok && body.trace) {
+          setTrace(body.trace);
+        }
+      } catch {
+        // Keep previously loaded trace if transient reload fails
+      } finally {
+        if (reqId === activeRequestRef.current) {
+          setLoadingRun(false);
+        }
+      }
+    },
+    [activeDebugSources, selectedTenant, selectedRun, searchWindow, router, handleSelectRun],
   );
 
   async function handleSyncTree(treeName: string) {
@@ -556,6 +630,8 @@ export function WorkbenchClient({
           tenants={initialTenants}
           selectedTenantId={selectedTenantId}
           onSelectTenant={handleSelectTenant}
+          activeDebugSources={activeDebugSources}
+          onToggleDebugSource={handleToggleDebugSource}
           asleepError={asleepError}
           onDismissAsleepError={() => setAsleepError(null)}
           onSwitchToDemo={handleSwitchToDemo}
@@ -692,6 +768,7 @@ export function WorkbenchClient({
                   activeStepIndex={activeStepIndex}
                   beginTime={activeTraceWindow?.beginTime}
                   endTime={activeTraceWindow?.endTime}
+                  debugSources={activeDebugSources}
                   onTenantAsleep={(message, httpStatus) => {
                     setAsleepError({ message, httpStatus });
                   }}

@@ -14,6 +14,7 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import { resolveNodeContextInBundle } from '@/lib/graph/builder';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
+import type { DebugLogSource } from '@/lib/logs/sources';
 
 interface NodeInspectorProps {
   rootBundle?: JourneyBundle | null;
@@ -63,6 +64,13 @@ function getLogLevelBadge(level: string): string {
   return 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
 }
 
+function getLogSourceBadge(logSource: DebugLogSource | undefined): string {
+  if (logSource?.startsWith('idm-')) {
+    return 'bg-teal-100 text-teal-800 dark:bg-teal-900/70 dark:text-teal-200';
+  }
+  return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
+}
+
 export function NodeInspector({
   rootBundle,
   activeBundle,
@@ -74,6 +82,7 @@ export function NodeInspector({
   onOpenInnerTree,
 }: NodeInspectorProps) {
   const [activeTab, setActiveTab] = useState<InspectorTabId>('overview');
+  const [sourceFilter, setSourceFilter] = useState<'all' | DebugLogSource>('all');
   const tabRefs = useRef<Record<InspectorTabId, HTMLButtonElement | null>>({
     overview: null,
     config: null,
@@ -144,7 +153,8 @@ export function NodeInspector({
         <p className="text-xs text-slate-500 dark:text-slate-400">
           Select any node on the journey canvas or step through the trace scrubber to inspect node
           configurations, outcomes, script source, and correlated{' '}
-          <code className="font-mono">am-everything</code> logs.
+          <code className="font-mono">am-everything</code> /{' '}
+          <code className="font-mono">idm-everything</code> logs.
         </p>
       </section>
     );
@@ -154,6 +164,21 @@ export function NodeInspector({
     (sum, s) => sum + s.debugLogs.length,
     0,
   );
+  const sourceCounts = new Map<DebugLogSource, number>();
+  for (const step of nodeDetails.matchingSteps) {
+    for (const log of step.debugLogs) {
+      if (log.logSource) {
+        sourceCounts.set(log.logSource, (sourceCounts.get(log.logSource) ?? 0) + 1);
+      }
+    }
+  }
+  const sourceEntries = Array.from(sourceCounts.entries());
+  const effectiveSourceFilter =
+    sourceFilter !== 'all' && sourceCounts.has(sourceFilter) ? sourceFilter : 'all';
+  const queriedSourcesLabel =
+    trace?.queriedDebugSources && trace.queriedDebugSources.length > 0
+      ? trace.queriedDebugSources.join(' / ')
+      : 'configured debug sources';
   const canViewSensitive = userRole === 'iam_engineer';
 
   return (
@@ -373,8 +398,7 @@ export function NodeInspector({
               <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
                 <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  <strong>Tier-2 Support View:</strong> Raw{' '}
-                  <code className="font-mono">am-everything</code> JSON payloads and internal
+                  <strong>Tier-2 Support View:</strong> Raw debug JSON payloads and internal
                   Java/Nashorn stack traces are redacted on the server.
                 </span>
               </div>
@@ -383,10 +407,50 @@ export function NodeInspector({
             {/* Trace Steps & Correlated Debug Logs */}
             {nodeDetails.matchingSteps.length > 0 ? (
               <div className="space-y-3">
-                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                  Traversed Steps &amp; Correlated Debug Logs
-                </h3>
-                {nodeDetails.matchingSteps.map((step) => (
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                    Traversed Steps &amp; Correlated Debug Logs
+                  </h3>
+                  {sourceEntries.length > 1 ? (
+                    <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter logs by source">
+                      <button
+                        type="button"
+                        onClick={() => setSourceFilter('all')}
+                        aria-pressed={effectiveSourceFilter === 'all'}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          effectiveSourceFilter === 'all'
+                            ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        All ({totalDebugLogs})
+                      </button>
+                      {sourceEntries.map(([src, count]) => (
+                        <button
+                          key={src}
+                          type="button"
+                          onClick={() => setSourceFilter(src)}
+                          aria-pressed={effectiveSourceFilter === src}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                            effectiveSourceFilter === src
+                              ? src.startsWith('idm-')
+                                ? 'border-teal-600 bg-teal-600 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950'
+                                : 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-500 dark:text-slate-950'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {src} ({count})
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+                {nodeDetails.matchingSteps.map((step) => {
+                  const visibleLogs =
+                    effectiveSourceFilter === 'all'
+                      ? step.debugLogs
+                      : step.debugLogs.filter((l) => l.logSource === effectiveSourceFilter);
+                  return (
                   <div
                     key={`${step.index}-${step.transactionId}`}
                     className={`rounded-lg border p-3 ${
@@ -421,14 +485,15 @@ export function NodeInspector({
                       </div>
                     </div>
 
-                    {step.debugLogs.length === 0 ? (
+                    {visibleLogs.length === 0 ? (
                       <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
-                        No <code className="font-mono">am-everything</code> debug events correlated
-                        with this step.
+                        {step.debugLogs.length === 0
+                          ? `No correlated debug events in ${queriedSourcesLabel} for this step.`
+                          : `No ${effectiveSourceFilter} events for this step.`}
                       </p>
                     ) : (
                       <ul className="mt-2.5 space-y-2">
-                        {step.debugLogs.map((log, logIdx) => (
+                        {visibleLogs.map((log, logIdx) => (
                           <li
                             key={`${step.index}-log-${logIdx}`}
                             className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
@@ -439,9 +504,23 @@ export function NodeInspector({
                               >
                                 {log.level}
                               </span>
-                              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                                {log.source}
-                              </span>
+                              {log.logSource ? (
+                                <span
+                                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getLogSourceBadge(log.logSource)}`}
+                                >
+                                  {log.logSource}
+                                </span>
+                              ) : null}
+                              {log.source !== log.logSource ? (
+                                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                  {log.source}
+                                </span>
+                              ) : null}
+                              {log.transactionId && log.transactionId !== step.transactionId ? (
+                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                                  tx: {log.transactionId}
+                                </span>
+                              ) : null}
                               <span className="ml-auto font-mono text-[10px] text-slate-500 dark:text-slate-400">
                                 {log.timestamp}
                               </span>
@@ -453,7 +532,7 @@ export function NodeInspector({
                             {canViewSensitive && log.rawPayload !== undefined ? (
                               <details className="mt-2">
                                 <summary className="cursor-pointer text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-300">
-                                  Raw am-everything JSON Payload
+                                  Raw {log.logSource ?? 'debug'} JSON Payload
                                 </summary>
                                 <pre className="mt-1.5 max-h-60 overflow-auto rounded-md border border-slate-200 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100 dark:border-slate-800">
                                   {JSON.stringify(log.rawPayload, null, 2)}
@@ -465,7 +544,8 @@ export function NodeInspector({
                       </ul>
                     )}
                   </div>
-                ))}
+                  );
+                })}
               </div>
             ) : null}
           </div>
