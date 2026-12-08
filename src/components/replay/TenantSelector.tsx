@@ -8,6 +8,8 @@ import {
   ChevronDown,
   Clock,
   FlaskConical,
+  Info,
+  Lock,
   Moon,
   PauseCircle,
   RefreshCw,
@@ -348,12 +350,37 @@ export function TenantSelector({
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                 Log Sources
               </span>
-              <span
-                className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
-                title="Always queried to discover journey runs and steps"
-              >
-                am-authentication (steps)
-              </span>
+              <div className="group relative inline-flex">
+                <span
+                  tabIndex={0}
+                  aria-describedby="am-auth-source-tooltip"
+                  className="inline-flex min-h-7 cursor-help items-center gap-1.5 rounded-md border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 font-mono text-[11px] font-medium text-emerald-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-emerald-800/80 dark:bg-emerald-950/50 dark:text-emerald-200"
+                >
+                  <Lock className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+                  <span>am-authentication</span>
+                  <span className="rounded bg-emerald-100/90 px-1 py-0.2 font-sans text-[10px] font-semibold text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-200">
+                    always on
+                  </span>
+                  <Info className="h-3 w-3 shrink-0 text-emerald-700/80 dark:text-emerald-300/80" aria-hidden="true" />
+                </span>
+
+                <div
+                  id="am-auth-source-tooltip"
+                  role="tooltip"
+                  className="pointer-events-none invisible absolute left-0 top-full z-50 mt-1.5 w-72 rounded-lg border border-slate-200 bg-slate-900 p-3 text-left text-[11px] leading-relaxed text-slate-100 opacity-0 shadow-lg transition-all group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 dark:border-slate-700 dark:bg-slate-800"
+                >
+                  <div className="font-semibold text-white">
+                    Required Base Log Source (Always On)
+                  </div>
+                  <p className="mt-1 text-slate-300">
+                    Pingy always queries <code className="font-mono text-emerald-300">am-authentication</code>{' '}
+                    from <code className="font-mono">/monitoring/logs</code> to discover runs and
+                    reconstruct the node-by-node journey path, outcomes, and timing. Toggle{' '}
+                    <code className="font-mono text-blue-300">am-everything</code> or other sources
+                    beside it to attach script errors and extra debug logs to each step.
+                  </p>
+                </div>
+              </div>
               {displayedSources.map((src) => {
                 const active = effectiveActiveSources.includes(src);
                 const cat = getLogSourceCategory(src);
