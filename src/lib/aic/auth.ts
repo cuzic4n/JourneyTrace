@@ -148,7 +148,7 @@ async function exchangeServiceAccountToken(
   const data = (await response.json()) as Record<string, unknown>;
   const accessToken = typeof data.access_token === 'string' ? data.access_token : '';
   if (!accessToken) {
-    throw new AicApiError(502, 'PingOne AIC token response missing access_token', 'AIC_TOKEN_ERROR');
+    throw new AicApiError(502, 'AIC token response missing access_token', 'AIC_TOKEN_ERROR');
   }
 
   const expiresInSec =

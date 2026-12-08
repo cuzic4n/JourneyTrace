@@ -41,7 +41,7 @@ export default async function TenantSettingsPage() {
     <SettingsShell
       user={user}
       activeTab="tenants"
-      title="PingOne AIC Tenants & Dev Scheduling"
+      title="AIC Tenants & Dev Scheduling"
       description="Manage dynamic AIC tenant connections, write-only AES-256-GCM credentials, IDM schema overrides, and dev-tenant spin-up/spin-down schedules."
     >
       <TenantSettingsClient initialTenants={serializedTenants} serverNowIso={nowIso} />

@@ -317,7 +317,7 @@ function TransactionTraceFallbackView({
           <div className="flex items-center gap-2">
             <Terminal className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <span>
-              <strong>Non-Journey Authentication Event</strong> — no PingOne AIC tree applies. Showing
+              <strong>Non-Journey Authentication Event</strong> — no AIC tree applies. Showing
               transaction steps &amp; correlated log entries below.
             </span>
           </div>
@@ -701,7 +701,7 @@ export function JourneyCanvas({
         <div className="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
           <Loader2 className="h-5 w-5 animate-spin text-blue-600" aria-hidden="true" />
           <span>
-            {loadingMessage || 'Fetching journey tree & correlated logs from PingOne AIC…'}
+            {loadingMessage || 'Fetching journey tree & correlated logs from AIC…'}
           </span>
         </div>
       </div>
@@ -767,7 +767,7 @@ export function JourneyCanvas({
                 className={`h-2 w-2 rounded-full ${isDemo ? 'bg-violet-500' : 'bg-emerald-500'}`}
                 aria-hidden="true"
               />
-              <span className="font-mono">{tenantFqdn || tenantName || 'PingOne AIC'}</span>
+              <span className="font-mono">{tenantFqdn || tenantName || 'AIC'}</span>
               {tenantRealm ? (
                 <span className="text-slate-400 dark:text-slate-500">• realm: {tenantRealm}</span>
               ) : null}
@@ -781,7 +781,7 @@ export function JourneyCanvas({
 
           <div className="space-y-2">
             <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Ready to Query {tenantName || 'PingOne AIC'}
+              Ready to Query {tenantName || 'AIC'}
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
               {isDemo ? (
@@ -819,7 +819,7 @@ export function JourneyCanvas({
                 )}
                 <span>
                   {searching
-                    ? 'Contacting PingOne AIC…'
+                    ? 'Contacting AIC…'
                     : isDemo
                       ? 'Load Demo Runs'
                       : `Load Recent Runs from AIC (${recentWindowLabel || 'Last 15m'})`}
@@ -985,12 +985,12 @@ export function JourneyCanvas({
                 className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 w-72 rounded-lg border border-slate-200 bg-slate-900 p-3 text-left text-[11px] leading-relaxed text-slate-100 opacity-0 shadow-lg transition-all group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 dark:border-slate-700 dark:bg-slate-800"
               >
                 <div className="font-semibold text-white">
-                  Refresh Journey from PingOne AIC (Read-Only)
+                  Refresh Journey from AIC (Read-Only)
                 </div>
                 <p className="mt-1 text-slate-300">
                   Re-fetches this journey tree, node configs, script sources, and nested sub-trees
-                  from PingOne AIC to update Pingy&apos;s local cache. Use this after editing a
-                  journey in AIC. Never modifies anything in PingOne AIC.
+                  from AIC to update Pingy&apos;s local cache. Use this after editing a
+                  journey in AIC. Never modifies anything in AIC.
                 </p>
                 <div className="mt-1.5 border-t border-slate-700/80 pt-1.5 font-mono text-[10px] text-slate-400">
                   Cached rev {currentBundle.rev}

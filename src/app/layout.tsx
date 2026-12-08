@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'PingOne AIC Journey Replay & AI Debugger',
+  title: 'AIC Journey Replay & Debugger',
   description:
-    'Visual PingOne Advanced Identity Cloud authentication journey replay, log correlation, and AI-assisted troubleshooting console.',
+    'Visual AIC authentication journey replay, log correlation, and AI-assisted troubleshooting console.',
 };
 
 export const viewport: Viewport = {

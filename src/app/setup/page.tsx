@@ -23,7 +23,7 @@ export default async function SetupPage() {
   return (
     <AuthShell
       badge="First-Run Bootstrap"
-      title="Initialize PingOne AIC Debugger"
+      title="Initialize AIC Debugger"
       subtitle="Create the initial IAM Engineer administrator account. No SMTP server is required."
       footer="This setup page automatically locks after the first administrator account is created."
     >

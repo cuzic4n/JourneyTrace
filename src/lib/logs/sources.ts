@@ -178,7 +178,7 @@ export const DEBUG_LOG_SOURCE_OPTIONS: readonly DebugLogSourceOption[] = [
     id: 'iga-api',
     label: 'IGA API',
     shortLabel: 'iga-api',
-    description: 'PingOne AIC Identity Governance API audit and debug logs.',
+    description: 'AIC Identity Governance API audit and debug logs.',
     tier: 'advanced',
     category: 'platform',
   },

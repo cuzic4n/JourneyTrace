@@ -88,13 +88,13 @@ function extractSafeErrorMessage(status: number, bodyText: string): string {
         (typeof parsed.message === 'string' && parsed.message) ||
         (typeof parsed.error === 'string' && parsed.error);
       if (candidate) {
-        return `PingOne AIC error (HTTP ${status}): ${candidate.slice(0, 240)}`;
+        return `AIC error (HTTP ${status}): ${candidate.slice(0, 240)}`;
       }
     } catch {
       // Fall through to generic status message
     }
   }
-  return `PingOne AIC returned HTTP ${status}`;
+  return `AIC returned HTTP ${status}`;
 }
 
 function buildTargetUrl(origin: string, path: string): string {
@@ -186,7 +186,7 @@ export async function aicFetch(
     if (isRedirectDisallowedError(err)) {
       throw new AicApiError(
         502,
-        'PingOne AIC attempted a disallowed HTTP redirect',
+        'AIC attempted a disallowed HTTP redirect',
         'AIC_REDIRECT_DISALLOWED',
       );
     }

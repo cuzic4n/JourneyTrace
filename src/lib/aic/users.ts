@@ -312,7 +312,7 @@ export async function getUserSnapshot(
     if (err instanceof AicApiError && err.status === 404) {
       const resolved = await resolveUser(tenant, trimmedUserId);
       if (!resolved) {
-        throw new AicApiError(404, 'User not found in PingOne AIC', 'USER_NOT_FOUND');
+        throw new AicApiError(404, 'User not found in AIC', 'USER_NOT_FOUND');
       }
       idmRow = await fetchIdmById(resolved.id);
     } else {

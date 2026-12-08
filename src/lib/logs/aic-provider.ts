@@ -91,7 +91,7 @@ async function queryMonitoringLogs(
         pagedResultsCookie?: string | null;
       };
     } catch {
-      throw new AicApiError(502, 'PingOne AIC returned invalid JSON from /monitoring/logs', 'AIC_INVALID_RESPONSE');
+      throw new AicApiError(502, 'AIC returned invalid JSON from /monitoring/logs', 'AIC_INVALID_RESPONSE');
     }
 
     const items = Array.isArray(data.result) ? data.result : [];

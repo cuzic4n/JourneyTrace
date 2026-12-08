@@ -1141,7 +1141,7 @@ export function WorkbenchClient({
       );
     } catch {
       const elapsedMs = Date.now() - entry.startedAtMs;
-      const netMsg = 'Network error while syncing journey definition from PingOne AIC.';
+      const netMsg = 'Network error while syncing journey definition from AIC.';
       setJourneyError(netMsg);
       setActivityEntries((prev) =>
         updateActivityEntry(prev, entry.id, (cur) => ({
@@ -1336,7 +1336,7 @@ export function WorkbenchClient({
               </div>
               <div>
                 <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                  PingOne AIC Journey Replay &amp; Debugger
+                  AIC Journey Replay &amp; Debugger
                 </h1>
               </div>
             </div>

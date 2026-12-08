@@ -72,7 +72,7 @@ function sanitizeToolError(err: unknown, fallbackMessage: string): { error: stri
   }
   if (err instanceof AicApiError) {
     return {
-      error: err.status === 404 ? 'Requested resource was not found in PingOne AIC.' : fallbackMessage,
+      error: err.status === 404 ? 'Requested resource was not found in AIC.' : fallbackMessage,
       code: err.code || 'AIC_API_ERROR',
     };
   }

@@ -444,7 +444,7 @@ export function TenantSelector({
                   <span className="text-slate-600 dark:text-slate-400">
                     Defaults to <code className="font-mono">am-everything</code> +{' '}
                     <code className="font-mono">idm-everything</code> so mislabeled logs aren&apos;t
-                    missed. Toggle any specific PingOne AIC source for this run:
+                    missed. Toggle any specific AIC source for this run:
                   </span>
                   <button
                     type="button"

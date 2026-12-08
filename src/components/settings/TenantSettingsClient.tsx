@@ -479,7 +479,7 @@ export function TenantSettingsClient({
               No AIC tenants configured yet.
             </p>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Add a PingOne AIC tenant using the form to begin querying authentication journeys and
+              Add an AIC tenant using the form to begin querying authentication journeys and
               logs.
             </p>
           </div>
@@ -628,7 +628,7 @@ export function TenantSettingsClient({
               id="tenant-form-heading"
               className="text-lg font-semibold text-slate-900 dark:text-slate-100"
             >
-              {isEditing ? `Edit Tenant: ${editingTenant?.name ?? ''}` : 'Add PingOne AIC Tenant'}
+              {isEditing ? `Edit Tenant: ${editingTenant?.name ?? ''}` : 'Add AIC Tenant'}
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               Credentials are encrypted server-side with AES-256-GCM and never returned to the
@@ -895,7 +895,7 @@ export function TenantSettingsClient({
 
             <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
               <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
-                All {ALLOWED_DEBUG_LOG_SOURCES.length} PingOne AIC log sources — optional specific sources (
+                All {ALLOWED_DEBUG_LOG_SOURCES.length} AIC log sources — optional specific sources (
                 {
                   form.logSources.filter(
                     (s) => s !== 'am-everything' && s !== 'idm-everything',
@@ -1087,7 +1087,7 @@ export function TenantSettingsClient({
 
             <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
               <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
-                All {ALLOWED_DEBUG_LOG_SOURCES.length} PingOne AIC log sources — optional specific sources (
+                All {ALLOWED_DEBUG_LOG_SOURCES.length} AIC log sources — optional specific sources (
                 {
                   form.logSources.filter(
                     (s) => s !== 'am-everything' && s !== 'idm-everything',
@@ -1194,7 +1194,7 @@ export function TenantSettingsClient({
                 className="h-5 w-5 rounded border-slate-300 accent-blue-600"
               />
               <span>
-                Enable Tenant Scheduling Awareness (mirrors PingOne AIC dev tenant spin-up /
+                Enable Tenant Scheduling Awareness (mirrors AIC dev tenant spin-up /
                 spin-down window; computed locally with zero background polling)
               </span>
             </label>

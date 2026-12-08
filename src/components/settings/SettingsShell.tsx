@@ -53,7 +53,7 @@ export function SettingsShell({
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               </div>
-              <span className="text-sm font-semibold tracking-tight">PingOne AIC Debugger</span>
+              <span className="text-sm font-semibold tracking-tight">AIC Debugger</span>
             </div>
 
             {user.role === 'iam_engineer' ? (
@@ -152,7 +152,7 @@ export function SettingsAccessRestricted({ user }: { user: SessionUser }) {
             </h2>
             <p className="mt-1 text-sm text-amber-900/90 dark:text-amber-200/90">
               Your account ({user.email}) is assigned the <strong>Tier-2 Support</strong> role.
-              Contact an IAM Engineer to configure PingOne AIC tenants or invite team members.
+              Contact an IAM Engineer to configure AIC tenants or invite team members.
             </p>
             <div className="mt-4">
               <Link

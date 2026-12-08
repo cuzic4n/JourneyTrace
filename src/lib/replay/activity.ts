@@ -82,7 +82,7 @@ export function describeApiFailure(params: {
       headline: 'Tenant is paused',
       detail:
         error?.trim() ||
-        'Enable "Tenant Active" in Settings to run live PingOne AIC queries.',
+        'Enable "Tenant Active" in Settings to run live AIC queries.',
       displayHttpStatus: httpStatus,
     };
   }
@@ -92,7 +92,7 @@ export function describeApiFailure(params: {
     return {
       status: 'error',
       isAsleep: false,
-      headline: `PingOne AIC rejected credentials (HTTP ${upstreamLabel})`,
+      headline: `AIC rejected credentials (HTTP ${upstreamLabel})`,
       detail: `${error?.trim() || 'Authentication failed.'} Verify Log API key/secret or Service Account JWK in Tenant Settings.`,
       displayHttpStatus: upstreamLabel,
     };
@@ -113,7 +113,7 @@ export function describeApiFailure(params: {
   return {
     status: 'error',
     isAsleep: false,
-    headline: error?.trim() || `PingOne AIC request failed (HTTP ${displayHttpStatus})`,
+    headline: error?.trim() || `AIC request failed (HTTP ${displayHttpStatus})`,
     detail: error?.trim() || `Request failed with HTTP ${displayHttpStatus}.`,
     displayHttpStatus,
   };
