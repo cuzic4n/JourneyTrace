@@ -7,7 +7,6 @@ import { useRouter } from 'next/navigation';
 import {
   Bot,
   LogOut,
-  PanelRightClose,
   Server,
   ShieldCheck,
   UserCheck,
@@ -21,6 +20,7 @@ import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import { findSubTreePath } from '@/lib/graph/builder';
 import type { JourneyRunSummary, JourneyTrace } from '@/lib/logs/provider';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
+import { AiDebuggerPanel } from '@/components/ai/AiDebuggerPanel';
 import { JourneyCanvas } from './JourneyCanvas';
 import { NodeInspector } from './NodeInspector';
 import { ReplayScrubber } from './ReplayScrubber';
@@ -45,10 +45,10 @@ interface WorkbenchClientProps {
   renderAiPanel?: (ctx: WorkbenchAiContext) => ReactNode;
 }
 
-function buildTraceWindowParams(
+function resolveTraceWindow(
   run: JourneyRunSummary,
   searchWindow: { beginTime: string; endTime: string } | null,
-): string {
+): { beginTime: string; endTime: string } | null {
   const startMs = Date.parse(run.startTime);
   const endMs = Date.parse(run.endTime);
   if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
@@ -56,12 +56,17 @@ function buildTraceWindowParams(
     const beginIso = new Date(startMs - padMs).toISOString();
     const maxEndMs = Math.min(endMs + padMs, startMs - padMs + 7 * 24 * 60 * 60 * 1000);
     const endIso = new Date(Math.max(maxEndMs, startMs + 1000)).toISOString();
-    return new URLSearchParams({ beginTime: beginIso, endTime: endIso }).toString();
+    return { beginTime: beginIso, endTime: endIso };
   }
-  if (searchWindow) {
-    return new URLSearchParams(searchWindow).toString();
-  }
-  return '';
+  return searchWindow;
+}
+
+function buildTraceWindowParams(
+  run: JourneyRunSummary,
+  searchWindow: { beginTime: string; endTime: string } | null,
+): string {
+  const resolved = resolveTraceWindow(run, searchWindow);
+  return resolved ? new URLSearchParams(resolved).toString() : '';
 }
 
 export function WorkbenchClient({
@@ -109,6 +114,7 @@ export function WorkbenchClient({
   const selectedTenant =
     initialTenants.find((t) => t.id === selectedTenantId) ?? initialTenants[0] ?? null;
   const isDemo = Boolean(selectedTenant?.isDemo || selectedTenant?.id === DEMO_TENANT_ID);
+  const activeTraceWindow = trace ? resolveTraceWindow(trace.run, searchWindow) : null;
 
   function resetRunState() {
     activeRequestRef.current += 1;
@@ -601,31 +607,21 @@ export function WorkbenchClient({
                   activeStepIndex,
                 })
               ) : (
-                <div className="space-y-3 p-4 text-xs text-slate-600 dark:text-slate-300">
-                  <div className="flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/70 p-3 text-blue-900 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-blue-200">
-                    <PanelRightClose className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                    <div>
-                      <p className="font-semibold">AI Debugger Slot Ready</p>
-                      <p className="mt-1 leading-relaxed">
-                        Role-gated streaming troubleshooting tools (<code className="font-mono">/api/ai/debug</code>) mount into this panel in Task 8.
-                      </p>
-                    </div>
-                  </div>
-                  <dl className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-500 dark:text-slate-400">Tenant</dt>
-                      <dd className="font-medium">{selectedTenant?.name ?? 'None'}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-500 dark:text-slate-400">Active Run</dt>
-                      <dd className="truncate font-mono">{trace?.run.trackingId ?? 'None selected'}</dd>
-                    </div>
-                    <div className="flex justify-between gap-2">
-                      <dt className="text-slate-500 dark:text-slate-400">Caller Role</dt>
-                      <dd className="font-mono">{user.role}</dd>
-                    </div>
-                  </dl>
-                </div>
+                <AiDebuggerPanel
+                  tenantId={selectedTenant?.id ?? DEMO_TENANT_ID}
+                  tenantName={selectedTenant?.name ?? 'Tenant'}
+                  isDemo={isDemo}
+                  userRole={user.role}
+                  trace={trace}
+                  journey={journey}
+                  selectedNodeId={selectedNodeId}
+                  activeStepIndex={activeStepIndex}
+                  beginTime={activeTraceWindow?.beginTime}
+                  endTime={activeTraceWindow?.endTime}
+                  onTenantAsleep={(message, httpStatus) => {
+                    setAsleepError({ message, httpStatus });
+                  }}
+                />
               )}
             </aside>
           ) : null}
