@@ -16,7 +16,11 @@ import {
   Server,
   Trash2,
 } from 'lucide-react';
-import type { SafeTenant } from '@/lib/tenants/repository';
+import {
+  performDeleteTenant,
+  performToggleTenantActive,
+  type SerializedTenant,
+} from '@/lib/tenants/client-actions';
 import {
   DEFAULT_TENANT_SCHEDULE,
   evaluateTenantSchedule,
@@ -24,12 +28,7 @@ import {
   type TenantScheduleEvaluation,
 } from '@/lib/tenants/schedule';
 
-export interface SerializedTenant
-  extends Omit<SafeTenant, 'createdAt' | 'updatedAt'> {
-  createdAt: string;
-  updatedAt: string;
-  scheduleStatus?: TenantScheduleEvaluation;
-}
+export type { SerializedTenant };
 
 interface TenantTestResult {
   reachable: boolean;
@@ -165,9 +164,11 @@ export function TenantSettingsClient({
   const [testingId, setTestingId] = useState<string | null>(null);
   const [testResults, setTestResults] = useState<Record<string, TenantTestResult>>({});
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
 
   const [deleteTarget, setDeleteTarget] = useState<SerializedTenant | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
   const deleteDialogRef = useRef<HTMLDialogElement>(null);
   const nameInputRef = useRef<HTMLInputElement>(null);
 
@@ -185,6 +186,7 @@ export function TenantSettingsClient({
     setShowLogSecret(false);
     setFormError(null);
     setFormStatus(null);
+    setListError(null);
     nameInputRef.current?.focus();
   }
 
@@ -194,6 +196,7 @@ export function TenantSettingsClient({
     setShowLogSecret(false);
     setFormError(null);
     setFormStatus(null);
+    setListError(null);
     nameInputRef.current?.focus();
   }
 
@@ -298,6 +301,7 @@ export function TenantSettingsClient({
   }
 
   async function handleTestConnection(tenant: SerializedTenant) {
+    setListError(null);
     setTestingId(tenant.id);
     try {
       const res = await fetch(`/api/tenants/${tenant.id}/test`, { method: 'POST' });
@@ -346,20 +350,18 @@ export function TenantSettingsClient({
   }
 
   async function handleToggleActive(tenant: SerializedTenant) {
+    setListError(null);
     setTogglingId(tenant.id);
     try {
-      const res = await fetch(`/api/tenants/${tenant.id}`, {
-        method: 'PATCH',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ isActive: !tenant.isActive }),
-      });
-      const data = (await res.json().catch(() => ({}))) as { tenant?: SerializedTenant };
-      if (res.ok && data.tenant) {
-        const updated = data.tenant;
+      const result = await performToggleTenantActive(tenant);
+      if (result.ok) {
+        const updated = result.tenant;
         setTenants((prev) => prev.map((item) => (item.id === updated.id ? updated : item)));
         if (editingId === updated.id) {
           setForm((prev) => ({ ...prev, isActive: updated.isActive }));
         }
+      } else {
+        setListError(result.error);
       }
     } finally {
       setTogglingId(null);
@@ -367,6 +369,8 @@ export function TenantSettingsClient({
   }
 
   function openDeleteDialog(tenant: SerializedTenant) {
+    setDeleteError(null);
+    setListError(null);
     setDeleteTarget(tenant);
     deleteDialogRef.current?.showModal();
   }
@@ -376,21 +380,24 @@ export function TenantSettingsClient({
       deleteDialogRef.current.returnValue = '';
       deleteDialogRef.current.close();
     }
+    setDeleteError(null);
     setDeleteTarget(null);
   }
 
   async function confirmDeleteTenant() {
     if (!deleteTarget) return;
+    setDeleteError(null);
     setDeleting(true);
     try {
-      const res = await fetch(`/api/tenants/${deleteTarget.id}`, { method: 'DELETE' });
-      if (res.ok) {
-        const deletedId = deleteTarget.id;
-        setTenants((prev) => prev.filter((t) => t.id !== deletedId));
-        if (editingId === deletedId) {
+      const result = await performDeleteTenant(deleteTarget);
+      if (result.ok) {
+        setTenants((prev) => prev.filter((t) => t.id !== result.deletedId));
+        if (editingId === result.deletedId) {
           startCreate();
         }
         closeDeleteDialog();
+      } else {
+        setDeleteError(result.error);
       }
     } finally {
       setDeleting(false);
@@ -418,6 +425,25 @@ export function TenantSettingsClient({
             </button>
           ) : null}
         </div>
+
+        {listError ? (
+          <div
+            role="alert"
+            className="mb-4 flex items-start justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300"
+          >
+            <div className="flex items-start gap-2">
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{listError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setListError(null)}
+              className="shrink-0 text-xs font-medium underline underline-offset-2 hover:text-red-900 dark:hover:text-red-200"
+            >
+              Dismiss
+            </button>
+          </div>
+        ) : null}
 
         {tenants.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-white p-6 text-center dark:border-slate-700 dark:bg-slate-900">
@@ -1111,6 +1137,15 @@ export function TenantSettingsClient({
           This removes the tenant configuration, encrypted credentials, and cached journey graphs for{' '}
           <span className="font-mono">{deleteTarget?.fqdn}</span>. Audit logs remain intact.
         </p>
+        {deleteError ? (
+          <div
+            role="alert"
+            className="mt-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{deleteError}</span>
+          </div>
+        ) : null}
         <div className="mt-6 flex flex-wrap justify-end gap-3">
           <button
             type="button"
