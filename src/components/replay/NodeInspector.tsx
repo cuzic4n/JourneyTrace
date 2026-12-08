@@ -53,6 +53,33 @@ function extractLineNumbersFromLogs(steps: JourneyTraceStep[]): Set<number> {
   return lines;
 }
 
+function collectTreeNodeIds(bundle: JourneyBundle, visited = new Set<string>()): Set<string> {
+  const ids = new Set<string>();
+  if (visited.has(bundle.treeName)) {
+    return ids;
+  }
+  visited.add(bundle.treeName);
+
+  const treeNodes =
+    bundle.treeJson && typeof bundle.treeJson.nodes === 'object' && bundle.treeJson.nodes
+      ? (bundle.treeJson.nodes as Record<string, unknown>)
+      : {};
+  for (const nodeId of Object.keys(treeNodes)) {
+    ids.add(nodeId);
+  }
+  if (bundle.nodesJson && typeof bundle.nodesJson === 'object') {
+    for (const nodeId of Object.keys(bundle.nodesJson)) {
+      ids.add(nodeId);
+    }
+  }
+  for (const nested of Object.values(bundle.nestedTrees ?? {})) {
+    for (const childId of collectTreeNodeIds(nested, visited)) {
+      ids.add(childId);
+    }
+  }
+  return ids;
+}
+
 function getLogLevelBadge(level: string): string {
   const upper = level.toUpperCase();
   if (upper === 'ERROR' || upper === 'FATAL' || upper === 'SEVERE') {
@@ -113,22 +140,40 @@ export function NodeInspector({
       return null;
     }
 
-    const matchingSteps = (trace?.steps ?? []).filter((s) => s.nodeId === effectiveNodeId);
+    const directSteps = (trace?.steps ?? []).filter((s) => s.nodeId === effectiveNodeId);
     const resolved = resolveNodeContextInBundle(
       effectiveRoot,
       effectiveActive,
       effectiveNodeId,
-      matchingSteps,
+      directSteps,
     );
     if (!resolved) {
       return null;
     }
 
-    const highlightedLines = extractLineNumbersFromLogs(matchingSteps);
+    const pageChildIdSet = new Set(resolved.pageChildren.map((c) => c.id));
+    const nestedBundle = resolved.innerTreeName
+      ? resolved.bundle.nestedTrees?.[resolved.innerTreeName] ??
+        effectiveRoot?.nestedTrees?.[resolved.innerTreeName] ??
+        null
+      : null;
+    const nestedNodeIdSet = nestedBundle ? collectTreeNodeIds(nestedBundle) : new Set<string>();
+
+    const childSteps = (trace?.steps ?? []).filter(
+      (s) =>
+        s.nodeId !== effectiveNodeId &&
+        (pageChildIdSet.has(s.nodeId) || nestedNodeIdSet.has(s.nodeId)),
+    );
+    const displayedSteps = [...directSteps, ...childSteps].sort((a, b) => a.index - b.index);
+    const highlightedLines = extractLineNumbersFromLogs(displayedSteps);
 
     return {
       ...resolved,
-      matchingSteps,
+      directSteps,
+      childSteps,
+      displayedSteps,
+      pageChildIdSet,
+      nestedNodeIdSet,
       highlightedLines,
     };
   }, [effectiveRoot, effectiveActive, effectiveNodeId, trace]);
@@ -170,12 +215,12 @@ export function NodeInspector({
     );
   }
 
-  const totalDebugLogs = nodeDetails.matchingSteps.reduce(
+  const totalDebugLogs = nodeDetails.displayedSteps.reduce(
     (sum, s) => sum + s.debugLogs.length,
     0,
   );
   const sourceCounts = new Map<DebugLogSource, number>();
-  for (const step of nodeDetails.matchingSteps) {
+  for (const step of nodeDetails.displayedSteps) {
     for (const log of step.debugLogs) {
       if (log.logSource) {
         sourceCounts.set(log.logSource, (sourceCounts.get(log.logSource) ?? 0) + 1);
@@ -251,7 +296,9 @@ export function NodeInspector({
               }`}
             >
               <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Steps &amp; Logs ({totalDebugLogs})</span>
+              <span>
+                Steps ({nodeDetails.displayedSteps.length}) &amp; Logs ({totalDebugLogs})
+              </span>
             </button>
 
             <button
@@ -324,7 +371,7 @@ export function NodeInspector({
                 ) : (
                   <ul className="mt-2 space-y-1">
                     {nodeDetails.outcomes.map(([outcome, target]) => {
-                      const wasTaken = nodeDetails.matchingSteps.some(
+                      const wasTaken = nodeDetails.directSteps.some(
                         (s) => s.nodeOutcome === outcome,
                       );
                       return (
@@ -378,16 +425,22 @@ export function NodeInspector({
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     Execution Summary
                   </h3>
-                  {nodeDetails.matchingSteps.length === 0 ? (
+                  {nodeDetails.displayedSteps.length === 0 ? (
                     <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                       This node was not traversed in the selected journey run.
                     </p>
                   ) : (
                     <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
                       <div>
-                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">Visits</dt>
+                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">Steps</dt>
                         <dd className="font-semibold text-slate-900 dark:text-slate-100">
-                          {nodeDetails.matchingSteps.length}
+                          {nodeDetails.displayedSteps.length}
+                          {nodeDetails.childSteps.length > 0 ? (
+                            <span className="ml-1 font-normal text-slate-500 dark:text-slate-400">
+                              ({nodeDetails.childSteps.length}{' '}
+                              {nodeDetails.nestedNodeIdSet.size > 0 ? 'inner' : 'collector'})
+                            </span>
+                          ) : null}
                         </dd>
                       </div>
                       <div>
@@ -415,11 +468,11 @@ export function NodeInspector({
             ) : null}
 
             {/* Trace Steps & Correlated Debug Logs */}
-            {nodeDetails.matchingSteps.length > 0 ? (
+            {nodeDetails.displayedSteps.length > 0 ? (
               <div className="space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
-                    Traversed Steps &amp; Correlated Debug Logs
+                    Traversed Steps ({nodeDetails.displayedSteps.length}) &amp; Correlated Debug Logs
                   </h3>
                   {sourceEntries.length > 1 ? (
                     <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter logs by source">
@@ -464,14 +517,18 @@ export function NodeInspector({
                     </div>
                   ) : null}
                 </div>
-                {nodeDetails.matchingSteps.map((step) => {
+                {nodeDetails.displayedSteps.map((step) => {
                   const visibleLogs =
                     effectiveSourceFilter === 'all'
                       ? step.debugLogs
                       : step.debugLogs.filter((l) => l.logSource === effectiveSourceFilter);
+                  const isCollectorChild =
+                    step.nodeId !== nodeDetails.nodeId && nodeDetails.pageChildIdSet.has(step.nodeId);
+                  const isInnerTreeStep =
+                    step.nodeId !== nodeDetails.nodeId && nodeDetails.nestedNodeIdSet.has(step.nodeId);
                   return (
                   <div
-                    key={`${step.index}-${step.transactionId}`}
+                    key={`${step.index}-${step.nodeId}-${step.transactionId}`}
                     className={`rounded-lg border p-3 ${
                       step.isFailure
                         ? 'border-rose-300 bg-rose-50/50 dark:border-rose-900/70 dark:bg-rose-950/25'
@@ -483,6 +540,16 @@ export function NodeInspector({
                         <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-slate-100 dark:text-slate-900">
                           Step #{step.index}
                         </span>
+                        {isCollectorChild ? (
+                          <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                            Collector: {step.displayName}
+                          </span>
+                        ) : null}
+                        {isInnerTreeStep ? (
+                          <span className="rounded bg-blue-100 px-1.5 py-0.5 text-[11px] font-medium text-blue-800 dark:bg-blue-950/80 dark:text-blue-200">
+                            {nodeDetails.innerTreeName}: {step.displayName}
+                          </span>
+                        ) : null}
                         {step.loopCount > 1 ? (
                           <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
                             Retry #{step.loopCount}

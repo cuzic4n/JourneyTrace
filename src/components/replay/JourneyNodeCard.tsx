@@ -45,8 +45,8 @@ function formatNodeStepNumbers(stepNumbers: number[]): string {
 
 function formatNestedStepSummary(stepNumbers: number[]): string {
   if (stepNumbers.length === 0) return '';
-  if (stepNumbers.length === 1) return `1 step (#${stepNumbers[0]})`;
-  return `${stepNumbers.length} steps (#${stepNumbers[0]}–#${stepNumbers[stepNumbers.length - 1]})`;
+  if (stepNumbers.length === 1) return '1 inner step';
+  return `${stepNumbers.length} inner steps`;
 }
 
 function getOutcomeRowTextClass(state: OutcomeVisualState | undefined): string {
@@ -323,7 +323,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
             {data.nestedStepNumbers.length > 0 ? (
               <span
                 className="max-w-[130px] shrink-0 truncate rounded bg-blue-100 px-1.5 py-0.5 font-mono font-semibold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
-                title={`Inner steps: ${data.nestedStepNumbers.map((n) => `#${n}`).join(', ')}`}
+                title={`Inner tree steps (${data.nestedStepNumbers.length}): ${data.nestedStepNumbers.map((n) => `#${n}`).join(', ')}`}
               >
                 {formatNestedStepSummary(data.nestedStepNumbers)}
               </span>
