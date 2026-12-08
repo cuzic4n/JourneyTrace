@@ -217,6 +217,15 @@ export interface BuildReactFlowGraphOptions {
   rootBundle?: JourneyBundle | null;
 }
 
+export interface ResolvedStepTarget {
+  bundle: JourneyBundle;
+  treeName: string;
+  subTreePath: string[];
+  canvasNodeId: string;
+  stepNodeId: string;
+  isInferredCrash: boolean;
+}
+
 interface BundleNodeLocation {
   bundle: JourneyBundle;
   subTreePath: string[];
@@ -238,6 +247,51 @@ function extractInnerTreeName(
   );
 }
 
+function searchNestedBundles<T>(
+  bundle: JourneyBundle,
+  subTreePath: string[],
+  enclosingInnerNodeIds: string[],
+  recurse: (
+    childBundle: JourneyBundle,
+    childSubTreePath: string[],
+    childEnclosingInnerNodeIds: string[],
+  ) => T | null,
+): T | null {
+  const treeNodes = asRecord(bundle.treeJson.nodes);
+  const nodesJson = asRecord(bundle.nodesJson);
+  const nestedTrees = bundle.nestedTrees ?? {};
+  const checkedChildNames = new Set<string>();
+
+  for (const [evalNodeId, rawMeta] of Object.entries(treeNodes)) {
+    const treeMeta = asRecord(rawMeta);
+    const nodeConfig = asRecord(nodesJson[evalNodeId]);
+    const innerTreeName = extractInnerTreeName(treeMeta, nodeConfig);
+    if (innerTreeName && nestedTrees[innerTreeName]) {
+      checkedChildNames.add(innerTreeName);
+      const found = recurse(
+        nestedTrees[innerTreeName],
+        [...subTreePath, innerTreeName],
+        [...enclosingInnerNodeIds, evalNodeId],
+      );
+      if (found) {
+        return found;
+      }
+    }
+  }
+
+  for (const [childName, childBundle] of Object.entries(nestedTrees)) {
+    if (checkedChildNames.has(childName)) {
+      continue;
+    }
+    const found = recurse(childBundle, [...subTreePath, childName], enclosingInnerNodeIds);
+    if (found) {
+      return found;
+    }
+  }
+
+  return null;
+}
+
 function findNodeLocationInBundle(
   bundle: JourneyBundle,
   nodeId: string,
@@ -255,46 +309,48 @@ function findNodeLocationInBundle(
     return { bundle, subTreePath, enclosingInnerNodeIds };
   }
 
-  const nodesJson = asRecord(bundle.nodesJson);
-  const nestedTrees = bundle.nestedTrees ?? {};
-  const checkedChildNames = new Set<string>();
+  return searchNestedBundles(
+    bundle,
+    subTreePath,
+    enclosingInnerNodeIds,
+    (childBundle, childPath, childEnclosing) =>
+      findNodeLocationInBundle(childBundle, nodeId, childPath, childEnclosing, visited),
+  );
+}
 
-  for (const [evalNodeId, rawMeta] of Object.entries(treeNodes)) {
-    const treeMeta = asRecord(rawMeta);
-    const nodeConfig = asRecord(nodesJson[evalNodeId]);
-    const innerTreeName = extractInnerTreeName(treeMeta, nodeConfig);
-    if (innerTreeName && nestedTrees[innerTreeName]) {
-      checkedChildNames.add(innerTreeName);
-      const found = findNodeLocationInBundle(
-        nestedTrees[innerTreeName],
-        nodeId,
-        [...subTreePath, innerTreeName],
-        [...enclosingInnerNodeIds, evalNodeId],
-        visited,
-      );
-      if (found) {
-        return found;
-      }
-    }
+function findPageChildLocationInBundle(
+  bundle: JourneyBundle,
+  childNodeId: string,
+  subTreePath: string[] = [],
+  visited = new Set<string>(),
+): { bundle: JourneyBundle; subTreePath: string[]; pageNodeId: string | null } | null {
+  if (visited.has(bundle.treeName)) {
+    return null;
   }
+  visited.add(bundle.treeName);
 
-  for (const [childName, childBundle] of Object.entries(nestedTrees)) {
-    if (checkedChildNames.has(childName)) {
+  const treeNodes = asRecord(bundle.treeJson.nodes);
+  const nodesJson = asRecord(bundle.nodesJson);
+
+  for (const [nodeId, rawMeta] of Object.entries(treeNodes)) {
+    const treeMeta = asRecord(rawMeta);
+    const nodeConfig = asRecord(nodesJson[nodeId]);
+    if (extractNodeType(treeMeta, nodeConfig) !== 'PageNode') {
       continue;
     }
-    const found = findNodeLocationInBundle(
-      childBundle,
-      nodeId,
-      [...subTreePath, childName],
-      enclosingInnerNodeIds,
-      visited,
-    );
-    if (found) {
-      return found;
+    const pageChildren = extractPageChildren(nodeConfig, nodesJson);
+    if (pageChildren.some((child) => child.id === childNodeId)) {
+      return { bundle, subTreePath, pageNodeId: nodeId };
     }
   }
 
-  return null;
+  if (nodesJson[childNodeId]) {
+    return { bundle, subTreePath, pageNodeId: null };
+  }
+
+  return searchNestedBundles(bundle, subTreePath, [], (childBundle, childPath) =>
+    findPageChildLocationInBundle(childBundle, childNodeId, childPath, visited),
+  );
 }
 
 /**
@@ -494,6 +550,90 @@ export function resolveFailureTargetInBundle(
     stepNumber: fallbackStep.index,
     isInferredCrash: false,
     inferredCrash: null,
+  };
+}
+
+/**
+ * Resolves the owning journey tree bundle, breadcrumb path, and visible canvas
+ * node ID for a single trace step so scrubber playback automatically drills
+ * into inner trees and highlights container nodes for collector/crash steps.
+ */
+export function resolveStepTargetInBundle(
+  rootBundle: JourneyBundle | null,
+  trace: JourneyTrace | null,
+  stepIndex: number,
+): ResolvedStepTarget | null {
+  if (!rootBundle || !trace || stepIndex < 0 || stepIndex >= trace.steps.length) {
+    return null;
+  }
+
+  const step = trace.steps[stepIndex]!;
+  const inferredCrash = inferCrashedNodeInBundle(rootBundle, trace);
+  if (inferredCrash && stepIndex === inferredCrash.failureStepIndex) {
+    let crashBundle: JourneyBundle = rootBundle;
+    for (const segment of inferredCrash.subTreePath) {
+      const next = crashBundle.nestedTrees?.[segment];
+      if (!next) {
+        break;
+      }
+      crashBundle = next;
+    }
+    return {
+      bundle: crashBundle,
+      treeName: crashBundle.treeName,
+      subTreePath: inferredCrash.subTreePath,
+      canvasNodeId: inferredCrash.nodeId,
+      stepNodeId: step.nodeId,
+      isInferredCrash: true,
+    };
+  }
+
+  if (
+    step.nodeId === AIC_SUCCESS_NODE_ID ||
+    step.nodeId === AIC_FAILURE_NODE_ID ||
+    step.nodeId === 'startNode'
+  ) {
+    return {
+      bundle: rootBundle,
+      treeName: rootBundle.treeName,
+      subTreePath: [],
+      canvasNodeId: step.nodeId,
+      stepNodeId: step.nodeId,
+      isInferredCrash: false,
+    };
+  }
+
+  const loc = findNodeLocationInBundle(rootBundle, step.nodeId);
+  if (loc) {
+    return {
+      bundle: loc.bundle,
+      treeName: loc.bundle.treeName,
+      subTreePath: loc.subTreePath,
+      canvasNodeId: step.nodeId,
+      stepNodeId: step.nodeId,
+      isInferredCrash: false,
+    };
+  }
+
+  const pageLoc = findPageChildLocationInBundle(rootBundle, step.nodeId);
+  if (pageLoc) {
+    return {
+      bundle: pageLoc.bundle,
+      treeName: pageLoc.bundle.treeName,
+      subTreePath: pageLoc.subTreePath,
+      canvasNodeId: pageLoc.pageNodeId ?? step.nodeId,
+      stepNodeId: step.nodeId,
+      isInferredCrash: false,
+    };
+  }
+
+  return {
+    bundle: rootBundle,
+    treeName: rootBundle.treeName,
+    subTreePath: [],
+    canvasNodeId: step.nodeId,
+    stepNodeId: step.nodeId,
+    isInferredCrash: false,
   };
 }
 
@@ -724,8 +864,16 @@ export function buildReactFlowGraph(
         inferredCrash &&
         inferredCrash.enclosingInnerNodeIds.includes(nodeId),
     );
+    const isPageChildCurrentStep = Boolean(
+      activeStep && pageChildren.some((child) => child.id === activeStep.nodeId),
+    );
+    const isNestedCurrentStep = Boolean(
+      activeStep && nestedNodeSet && nestedNodeSet.has(activeStep.nodeId),
+    );
     const isCurrentStep =
       Boolean(activeStep && activeStep.nodeId === nodeId) ||
+      isPageChildCurrentStep ||
+      isNestedCurrentStep ||
       Boolean(
         isCrashedTarget &&
           inferredCrash &&

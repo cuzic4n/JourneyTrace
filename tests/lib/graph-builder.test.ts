@@ -10,6 +10,7 @@ import {
   inferCrashedNodeInBundle,
   resolveFailureTargetInBundle,
   resolveNodeContextInBundle,
+  resolveStepTargetInBundle,
   type JourneyNodeData,
 } from '@/lib/graph/builder';
 
@@ -360,12 +361,11 @@ describe('resolveNodeContextInBundle', () => {
   });
 });
 
-describe('uncaught node crash inference & failure target resolution', () => {
-  function buildBaselineCrashFixture(): {
-    root: JourneyBundle;
-    subTree: JourneyBundle;
-    trace: JourneyTrace;
-  } {
+function buildBaselineCrashFixture(): {
+  root: JourneyBundle;
+  subTree: JourneyBundle;
+  trace: JourneyTrace;
+} {
     const subTree: JourneyBundle = {
       treeName: 'Baseline-CaptureActivity',
       realm: 'alpha',
@@ -541,7 +541,9 @@ describe('uncaught node crash inference & failure target resolution', () => {
     };
 
     return { root, subTree, trace };
-  }
+}
+
+describe('uncaught node crash inference & failure target resolution', () => {
 
   it('infers crashed inner node Save Login and marks both Save Login and enclosing Capture Activity failed', () => {
     const { root, subTree, trace } = buildBaselineCrashFixture();
@@ -612,7 +614,7 @@ describe('uncaught node crash inference & failure target resolution', () => {
       earlyRootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
     );
     expect(earlyRootNodes.get('node-capture-activity')).toMatchObject({
-      visualState: 'untraversed',
+      visualState: 'active',
       hasFailure: false,
     });
   });
@@ -691,6 +693,120 @@ describe('uncaught node crash inference & failure target resolution', () => {
       stepIndex: 0,
       stepNumber: 1,
       isInferredCrash: false,
+    });
+  });
+});
+
+describe('resolveStepTargetInBundle & playback inner-tree tracking', () => {
+  it('drills into inner sub-trees and marks enclosing InnerTreeEvaluatorNode active during nested steps', async () => {
+    const provider = new FixtureLogProvider();
+    const demoJourney = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const pushTrace = await provider.getRunTrace({
+      trackingId: 'trk-demo-push-abandoned-002',
+      role: 'iam_engineer',
+    });
+
+    expect(resolveStepTargetInBundle(demoJourney, pushTrace, 0)).toMatchObject({
+      treeName: 'ComplexLoginJourney',
+      subTreePath: [],
+      canvasNodeId: 'node-page-login',
+      stepNodeId: 'node-page-login',
+      isInferredCrash: false,
+    });
+
+    expect(resolveStepTargetInBundle(demoJourney, pushTrace, 4)).toMatchObject({
+      treeName: 'MFA_Chooser_SubTree',
+      subTreePath: ['MFA_Chooser_SubTree'],
+      canvasNodeId: 'node-mfa-choice',
+      stepNodeId: 'node-mfa-choice',
+      isInferredCrash: false,
+    });
+
+    expect(resolveStepTargetInBundle(demoJourney, pushTrace, 6)).toMatchObject({
+      treeName: 'MFA_Chooser_SubTree',
+      subTreePath: ['MFA_Chooser_SubTree'],
+      canvasNodeId: 'node-mfa-push-wait',
+      stepNodeId: 'node-mfa-push-wait',
+      isInferredCrash: false,
+    });
+
+    // Peeking at the parent tree while active step is inside MFA_Chooser_SubTree marks enclosing InnerTreeEvaluatorNode active
+    const parentGraphAtStep7 = buildReactFlowGraph(demoJourney, pushTrace, 6);
+    const parentNodesAtStep7 = new Map(
+      parentGraphAtStep7.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(parentNodesAtStep7.get('node-inner-mfa-chooser')).toMatchObject({
+      visualState: 'active',
+      isCurrentStep: true,
+    });
+  });
+
+  it('resolves PageNode child collector steps to the parent PageNode and marks it active', () => {
+    const demoJourney = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const pageChildTrace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: 'trk-page-child-1',
+        transactionIds: ['tx-page-1'],
+        treeName: 'ComplexLoginJourney',
+        principal: 'alice',
+        status: 'success',
+        startTime: '2026-12-08T18:00:00.000Z',
+        endTime: '2026-12-08T18:00:01.000Z',
+        durationMs: 1000,
+        lastNodeId: 'node-child-username',
+        lastNodeDisplayName: 'Platform Username',
+      },
+      steps: [
+        {
+          index: 1,
+          timestamp: '2026-12-08T18:00:00.500Z',
+          durationFromPrevMs: 500,
+          nodeId: 'node-child-username',
+          displayName: 'Platform Username',
+          nodeType: 'ValidatedUsernameNode',
+          nodeOutcome: 'outcome',
+          transactionId: 'tx-page-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    expect(resolveStepTargetInBundle(demoJourney, pageChildTrace, 0)).toMatchObject({
+      treeName: 'ComplexLoginJourney',
+      subTreePath: [],
+      canvasNodeId: 'node-page-login',
+      stepNodeId: 'node-child-username',
+      isInferredCrash: false,
+    });
+
+    const graph = buildReactFlowGraph(demoJourney, pageChildTrace, 0);
+    const nodesById = new Map(graph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(nodesById.get('node-page-login')).toMatchObject({
+      visualState: 'active',
+      isCurrentStep: true,
+    });
+  });
+
+  it('keeps playback inside Baseline-CaptureActivity for inner steps and the final uncaught crash step', () => {
+    const { root, trace } = buildBaselineCrashFixture();
+
+    expect(resolveStepTargetInBundle(root, trace, 0)).toMatchObject({
+      treeName: 'Baseline-CaptureActivity',
+      subTreePath: ['Baseline-CaptureActivity'],
+      canvasNodeId: 'node-identify',
+      stepNodeId: 'node-identify',
+      isInferredCrash: false,
+    });
+
+    expect(resolveStepTargetInBundle(root, trace, 2)).toMatchObject({
+      treeName: 'Baseline-CaptureActivity',
+      subTreePath: ['Baseline-CaptureActivity'],
+      canvasNodeId: 'node-save-login',
+      stepNodeId: AIC_FAILURE_NODE_ID,
+      isInferredCrash: true,
     });
   });
 });

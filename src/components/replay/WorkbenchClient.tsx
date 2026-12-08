@@ -22,7 +22,11 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
-import { findSubTreePath, resolveFailureTargetInBundle } from '@/lib/graph/builder';
+import {
+  findSubTreePath,
+  resolveFailureTargetInBundle,
+  resolveStepTargetInBundle,
+} from '@/lib/graph/builder';
 import {
   MAX_LOG_WINDOW_MS,
   TIME_WINDOW_PRESET_LABELS,
@@ -244,6 +248,12 @@ export function WorkbenchClient({
     () => resolveFailureTargetInBundle(journey, trace),
     [journey, trace],
   );
+  const activeStepTreeName = useMemo(() => {
+    if (activeStepIndex === null || !journey || !trace) {
+      return undefined;
+    }
+    return resolveStepTargetInBundle(journey, trace, activeStepIndex)?.treeName;
+  }, [activeStepIndex, journey, trace]);
 
   function resetRunState() {
     activeRequestRef.current += 1;
@@ -1193,12 +1203,23 @@ export function WorkbenchClient({
     );
   }
 
-  function handleChangeStepIndex(nextIndex: number | null) {
-    setActiveStepIndex(nextIndex);
-    if (nextIndex !== null && trace?.steps[nextIndex]) {
-      setSelectedNodeId(trace.steps[nextIndex].nodeId);
-    }
-  }
+  const handleChangeStepIndex = useCallback(
+    (nextIndex: number | null) => {
+      setActiveStepIndex(nextIndex);
+      if (nextIndex === null || !trace?.steps[nextIndex]) {
+        return;
+      }
+      const target = resolveStepTargetInBundle(journey, trace, nextIndex);
+      if (target) {
+        setSubTreePath(target.subTreePath);
+        setActiveBundle(target.bundle);
+        setSelectedNodeId(target.canvasNodeId);
+      } else {
+        setSelectedNodeId(trace.steps[nextIndex].nodeId);
+      }
+    },
+    [journey, trace],
+  );
 
   function handleJumpToFailure() {
     if (!failureTarget) return;
@@ -1472,6 +1493,7 @@ export function WorkbenchClient({
               trace={trace}
               activeStepIndex={activeStepIndex}
               onChangeStepIndex={handleChangeStepIndex}
+              activeTreeName={activeStepTreeName}
               failureTargetLabel={failureTarget?.displayName}
               onJumpToFailure={failureTarget ? handleJumpToFailure : undefined}
             />

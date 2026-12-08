@@ -5,6 +5,7 @@ import {
   AlertOctagon,
   ChevronLeft,
   ChevronRight,
+  GitBranch,
   Layers,
   Pause,
   Play,
@@ -17,6 +18,7 @@ interface ReplayScrubberProps {
   trace: JourneyTrace | null;
   activeStepIndex: number | null;
   onChangeStepIndex: (nextIndex: number | null) => void;
+  activeTreeName?: string;
   failureTargetLabel?: string;
   onJumpToFailure?: () => void;
 }
@@ -41,6 +43,7 @@ export function ReplayScrubber({
   trace,
   activeStepIndex,
   onChangeStepIndex,
+  activeTreeName,
   failureTargetLabel,
   onJumpToFailure,
 }: ReplayScrubberProps) {
@@ -297,6 +300,15 @@ export function ReplayScrubber({
               <span className="font-mono font-bold text-blue-700 dark:text-blue-300">
                 #{activeStep.index}
               </span>
+              {activeTreeName ? (
+                <span
+                  className="inline-flex items-center gap-1 rounded bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-blue-800 dark:bg-blue-950/80 dark:text-blue-200"
+                  title={`Current journey tree: ${activeTreeName}`}
+                >
+                  <GitBranch className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+                  <span>{activeTreeName}</span>
+                </span>
+              ) : null}
               <span className="font-medium text-slate-900 dark:text-slate-100">
                 {activeStep.displayName}
               </span>
