@@ -16,7 +16,11 @@ vi.mock('node:dns/promises', () => ({
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 import { AicTenantAsleepError } from '@/lib/aic/errors';
 import { HttpRequestError } from '@/lib/auth/rbac';
-import { AicLogProvider, MAX_LOG_PAGES } from '@/lib/logs/aic-provider';
+import {
+  AicLogProvider,
+  buildNewestFirstDiscoveryChunks,
+  MAX_LOG_PAGES,
+} from '@/lib/logs/aic-provider';
 
 async function makeTenant(overrides?: Partial<TenantWithSecrets>): Promise<TenantWithSecrets> {
   const { privateKey } = await generateKeyPair('RS256', { extractable: true });
@@ -529,7 +533,7 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     ).rejects.toSatisfy((err: unknown) => err instanceof HttpRequestError && err.status === 404);
   });
 
-  it('supports blank query recent-runs discovery by omitting _queryFilter and defaulting limit to 50', async () => {
+  it('supports blank query recent-runs discovery by omitting _queryFilter, slicing newest-first, and defaulting limit to 50', async () => {
     const tenant = await makeTenant();
     const seenUrls: URL[] = [];
 
@@ -537,11 +541,44 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       const parsed = new URL(url);
       if (parsed.pathname === '/monitoring/logs') {
         seenUrls.push(parsed);
+        const beginTime = parsed.searchParams.get('beginTime');
+        if (beginTime === '2026-12-07T08:00:00.000Z') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T08:30:00.000Z',
+                  type: 'application/json',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-TREE-LOGIN-COMPLETED',
+                    transactionId: 'tx-recent-2',
+                    trackingIds: ['trk-recent-2'],
+                    principal: 'alice@example.com',
+                    result: 'SUCCESSFUL',
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'Login',
+                          nodeId: '70e691a5-1e33-4ac3-a356-e7b6d60d92e0',
+                          displayName: 'Success',
+                          nodeType: 'SuccessNode',
+                          nodeOutcome: 'SUCCESSFUL',
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
         return new Response(
           JSON.stringify({
             result: [
               {
-                timestamp: '2026-12-07T08:00:00.000Z',
+                timestamp: '2026-12-07T07:30:00.000Z',
                 type: 'application/json',
                 source: 'am-authentication',
                 payload: {
@@ -578,10 +615,21 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       endTime: '2026-12-07T09:00:00.000Z',
     });
 
-    expect(seenUrls).toHaveLength(1);
+    expect(seenUrls).toHaveLength(2);
+    expect(seenUrls[0].searchParams.get('beginTime')).toBe('2026-12-07T08:00:00.000Z');
+    expect(seenUrls[0].searchParams.get('endTime')).toBe('2026-12-07T09:00:00.000Z');
     expect(seenUrls[0].searchParams.get('_queryFilter')).toBeNull();
-    expect(runs).toHaveLength(1);
+    expect(seenUrls[1].searchParams.get('beginTime')).toBe('2026-12-07T07:00:00.000Z');
+    expect(seenUrls[1].searchParams.get('endTime')).toBe('2026-12-07T08:00:00.000Z');
+    expect(seenUrls[1].searchParams.get('_queryFilter')).toBeNull();
+    expect(runs).toHaveLength(2);
     expect(runs[0]).toMatchObject({
+      trackingId: 'trk-recent-2',
+      treeName: 'Login',
+      principal: 'alice@example.com',
+      status: 'success',
+    });
+    expect(runs[1]).toMatchObject({
       trackingId: 'trk-recent-1',
       treeName: 'Login',
       principal: 'bob@example.com',
@@ -697,5 +745,142 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
 
     expect(runs).toHaveLength(1);
     expect(runs[0].treeName).toBe('OrgLogin_EmailDomain');
+  });
+
+  it('buildNewestFirstDiscoveryChunks produces progressive reverse slices for 15m, 1h, 6h, and 24h windows', () => {
+    expect(
+      buildNewestFirstDiscoveryChunks([
+        { beginTime: '2026-12-08T21:45:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      ]),
+    ).toEqual([
+      { beginTime: '2026-12-08T21:45:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+    ]);
+
+    expect(
+      buildNewestFirstDiscoveryChunks([
+        { beginTime: '2026-12-08T21:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      ]),
+    ).toEqual([
+      { beginTime: '2026-12-08T21:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+    ]);
+
+    expect(
+      buildNewestFirstDiscoveryChunks([
+        { beginTime: '2026-12-08T16:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      ]),
+    ).toEqual([
+      { beginTime: '2026-12-08T21:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      { beginTime: '2026-12-08T19:00:00.000Z', endTime: '2026-12-08T21:00:00.000Z' },
+      { beginTime: '2026-12-08T16:00:00.000Z', endTime: '2026-12-08T19:00:00.000Z' },
+    ]);
+
+    expect(
+      buildNewestFirstDiscoveryChunks([
+        { beginTime: '2026-12-07T22:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      ]),
+    ).toEqual([
+      { beginTime: '2026-12-08T21:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z' },
+      { beginTime: '2026-12-08T19:00:00.000Z', endTime: '2026-12-08T21:00:00.000Z' },
+      { beginTime: '2026-12-08T16:00:00.000Z', endTime: '2026-12-08T19:00:00.000Z' },
+      { beginTime: '2026-12-08T10:00:00.000Z', endTime: '2026-12-08T16:00:00.000Z' },
+      { beginTime: '2026-12-07T22:00:00.000Z', endTime: '2026-12-08T10:00:00.000Z' },
+    ]);
+  });
+
+  it('pushes Journey Filter (treeName) into _queryFilter and slices 6h/24h windows newest-first so wider windows never lose recent runs', async () => {
+    const tenant = await makeTenant();
+    const seenRequests: Array<{ beginTime: string | null; endTime: string | null; filter: string | null }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        const beginTime = parsed.searchParams.get('beginTime');
+        const endTime = parsed.searchParams.get('endTime');
+        seenRequests.push({
+          beginTime,
+          endTime,
+          filter: parsed.searchParams.get('_queryFilter'),
+        });
+
+        if (beginTime === '2026-12-08T21:00:00.000Z') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-08T21:31:44.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-TREE-LOGIN-COMPLETED',
+                    transactionId: 'tx-latest',
+                    trackingIds: ['trk-latest'],
+                    principal: 'admin@hertz.com',
+                    result: 'FAILED',
+                    entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (beginTime === '2026-12-08T10:00:00.000Z') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-08T12:15:00.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-TREE-LOGIN-COMPLETED',
+                    transactionId: 'tx-older',
+                    trackingIds: ['trk-older'],
+                    principal: 'admin@hertz.com',
+                    result: 'SUCCESSFUL',
+                    entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      return new Response('Unexpected endpoint', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const allRuns24h = await provider.searchRuns({
+      query: '',
+      treeName: 'OrgLogin_EmailDomain',
+      beginTime: '2026-12-07T22:00:00.000Z',
+      endTime: '2026-12-08T22:00:00.000Z',
+    });
+
+    const expectedTreeFilter =
+      '(/payload/entries/info/treeName eq "OrgLogin_EmailDomain" or /payload/entries/moduleId eq "OrgLogin_EmailDomain")';
+    expect(seenRequests).toEqual([
+      { beginTime: '2026-12-08T21:00:00.000Z', endTime: '2026-12-08T22:00:00.000Z', filter: expectedTreeFilter },
+      { beginTime: '2026-12-08T19:00:00.000Z', endTime: '2026-12-08T21:00:00.000Z', filter: expectedTreeFilter },
+      { beginTime: '2026-12-08T16:00:00.000Z', endTime: '2026-12-08T19:00:00.000Z', filter: expectedTreeFilter },
+      { beginTime: '2026-12-08T10:00:00.000Z', endTime: '2026-12-08T16:00:00.000Z', filter: expectedTreeFilter },
+      { beginTime: '2026-12-07T22:00:00.000Z', endTime: '2026-12-08T10:00:00.000Z', filter: expectedTreeFilter },
+    ]);
+    expect(allRuns24h.map((r) => r.trackingId)).toEqual(['trk-latest', 'trk-older']);
+
+    // Early-stop stops after newest slice when limit is satisfied
+    seenRequests.length = 0;
+    const limitedRuns = await provider.searchRuns({
+      query: '',
+      treeName: 'OrgLogin_EmailDomain',
+      beginTime: '2026-12-07T22:00:00.000Z',
+      endTime: '2026-12-08T22:00:00.000Z',
+      limit: 1,
+    });
+    expect(seenRequests).toHaveLength(1);
+    expect(seenRequests[0]?.beginTime).toBe('2026-12-08T21:00:00.000Z');
+    expect(limitedRuns.map((r) => r.trackingId)).toEqual(['trk-latest']);
   });
 });

@@ -28,6 +28,13 @@ export const MAX_LOG_PAGES = 5;
 export const DEFAULT_LOG_PAGE_SIZE = 1000;
 const TRANSACTION_BATCH_SIZE = 20;
 const DEBUG_WINDOW_PAD_MS = 5 * 60 * 1000;
+const REVERSE_DISCOVERY_SLICE_MS = [
+  1 * 60 * 60 * 1000,
+  2 * 60 * 60 * 1000,
+  3 * 60 * 60 * 1000,
+  6 * 60 * 60 * 1000,
+  12 * 60 * 60 * 1000,
+] as const;
 const UUID_PREFIX_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[-/].*)?$/i;
 const BARE_UUID_RE =
@@ -48,6 +55,48 @@ function buildSingleOrGroupFilter(clauses: string[]): string {
     return clauses[0];
   }
   return `(${clauses.join(' or ')})`;
+}
+
+function buildTreeFilterClause(treeName: string): string {
+  const escaped = escapeCrestFilterValue(treeName);
+  return buildSingleOrGroupFilter([
+    `/payload/entries/info/treeName eq "${escaped}"`,
+    `/payload/entries/moduleId eq "${escaped}"`,
+  ]);
+}
+
+/**
+ * Splits a discovery window into progressive newest-first slices (1h, 2h, 3h, 6h, 12h)
+ * so AIC `/monitoring/logs` (which paginates oldest-first) returns recent runs before
+ * hitting per-query page limits on wider 6h/24h searches.
+ */
+export function buildNewestFirstDiscoveryChunks(
+  chunks: TimeWindowChunk[],
+): TimeWindowChunk[] {
+  if (chunks.length === 0) return [];
+  const startMs = Date.parse(chunks[0].beginTime);
+  const endMs = Date.parse(chunks[chunks.length - 1].endTime);
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) {
+    return [...chunks].reverse();
+  }
+
+  const slices: TimeWindowChunk[] = [];
+  let cursorEnd = endMs;
+  let stepIdx = 0;
+
+  while (cursorEnd > startMs) {
+    const duration =
+      REVERSE_DISCOVERY_SLICE_MS[Math.min(stepIdx, REVERSE_DISCOVERY_SLICE_MS.length - 1)]!;
+    const cursorStart = Math.max(startMs, cursorEnd - duration);
+    slices.push({
+      beginTime: new Date(cursorStart).toISOString(),
+      endTime: new Date(cursorEnd).toISOString(),
+    });
+    cursorEnd = cursorStart;
+    stepIdx += 1;
+  }
+
+  return slices;
 }
 
 async function queryMonitoringLogs(
@@ -231,14 +280,19 @@ export class AicLogProvider implements LogProvider {
       endTime: params.endTime,
     });
 
+    const treeFilter = params.treeName?.trim();
     const queryFilter = isUnfilteredRecent
-      ? undefined
+      ? treeFilter
+        ? buildTreeFilterClause(treeFilter)
+        : undefined
       : await this.buildPass1Filter(trimmedQuery, params.queryType);
-    const orderedChunks = isUnfilteredRecent ? [...chunks].reverse() : chunks;
-    const maxPagesPerChunk = isUnfilteredRecent ? 2 : MAX_LOG_PAGES;
+    const orderedChunks = isUnfilteredRecent
+      ? buildNewestFirstDiscoveryChunks(chunks)
+      : chunks;
+    const maxPagesPerChunk =
+      isUnfilteredRecent && !treeFilter ? 3 : MAX_LOG_PAGES;
     const effectiveLimit = params.limit && params.limit > 0 ? params.limit : isUnfilteredRecent ? 50 : undefined;
 
-    const treeFilter = params.treeName?.trim();
     const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
     const allAuthEvents: RawAicLogEvent[] = [];
 
