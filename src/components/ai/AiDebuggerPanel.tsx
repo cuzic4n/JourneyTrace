@@ -24,8 +24,25 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
+import type {
+  AiModelOption,
+  AiProvider,
+  AvailableAiModelsResponse,
+} from '@/lib/ai/model';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { JourneyTrace } from '@/lib/logs/provider';
+
+const MODEL_STORAGE_KEY = 'pingy.ai.model';
+
+const PROVIDER_LABELS: Record<AiProvider, string> = {
+  google: 'Google Gemini',
+  openai: 'OpenAI',
+  anthropic: 'Anthropic',
+};
+
+function toModelKey(provider: AiProvider, model: string): string {
+  return `${provider}:${model}`;
+}
 
 export interface AiDebuggerPanelProps {
   tenantId: string;
@@ -127,6 +144,8 @@ interface AiDebuggerChatSessionProps {
   activeStepIndex: number | null;
   beginTime?: string;
   endTime?: string;
+  selectedProvider?: AiProvider;
+  selectedModel?: string;
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
 
@@ -140,6 +159,8 @@ function AiDebuggerChatSession({
   activeStepIndex,
   beginTime,
   endTime,
+  selectedProvider,
+  selectedModel,
   onTenantAsleep,
 }: AiDebuggerChatSessionProps) {
   const inputId = useId();
@@ -159,6 +180,8 @@ function AiDebuggerChatSession({
           endTime,
           selectedNodeId,
           activeStepIndex,
+          ...(selectedProvider ? { provider: selectedProvider } : {}),
+          ...(selectedModel ? { model: selectedModel } : {}),
         },
       }),
     [
@@ -169,6 +192,8 @@ function AiDebuggerChatSession({
       endTime,
       selectedNodeId,
       activeStepIndex,
+      selectedProvider,
+      selectedModel,
     ],
   );
 
@@ -549,6 +574,90 @@ function AiDebuggerChatSession({
   );
 }
 
+function ModelPickerBar({
+  catalog,
+  loading,
+  selectedKey,
+  onSelectKey,
+}: {
+  catalog: AvailableAiModelsResponse | null;
+  loading: boolean;
+  selectedKey: string;
+  onSelectKey: (key: string) => void;
+}) {
+  const selectId = useId();
+
+  const groupedModels = useMemo(() => {
+    if (!catalog) return [];
+    const groups = new Map<AiProvider, AiModelOption[]>();
+    for (const option of catalog.models) {
+      const existing = groups.get(option.provider) ?? [];
+      existing.push(option);
+      groups.set(option.provider, existing);
+    }
+    return Array.from(groups.entries());
+  }, [catalog]);
+
+  const selectedOption = useMemo(
+    () =>
+      catalog?.models.find((m) => toModelKey(m.provider, m.id) === selectedKey) ?? null,
+    [catalog, selectedKey],
+  );
+
+  return (
+    <div className="border-b border-slate-200 bg-slate-50/90 px-4 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+      <div className="flex items-center justify-between gap-2">
+        <label
+          htmlFor={selectId}
+          className="shrink-0 text-[11px] font-medium text-slate-600 dark:text-slate-400"
+        >
+          Model
+        </label>
+        {loading ? (
+          <span className="text-[11px] text-slate-500 dark:text-slate-400">
+            Loading models…
+          </span>
+        ) : catalog && catalog.configured && catalog.models.length > 0 ? (
+          <select
+            id={selectId}
+            value={selectedKey}
+            onChange={(e) => onSelectKey(e.target.value)}
+            aria-label="Select AI Debugger model"
+            className="min-w-0 max-w-[235px] flex-1 rounded-md border border-slate-300 bg-white px-2 py-1 text-[11px] font-medium text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+          >
+            {groupedModels.length > 1
+              ? groupedModels.map(([provider, options]) => (
+                  <optgroup key={provider} label={PROVIDER_LABELS[provider]}>
+                    {options.map((opt) => (
+                      <option key={toModelKey(opt.provider, opt.id)} value={toModelKey(opt.provider, opt.id)}>
+                        {opt.label}
+                        {opt.isDefault ? ' (Default)' : ''}
+                      </option>
+                    ))}
+                  </optgroup>
+                ))
+              : catalog.models.map((opt) => (
+                  <option key={toModelKey(opt.provider, opt.id)} value={toModelKey(opt.provider, opt.id)}>
+                    {opt.label}
+                    {opt.isDefault ? ' (Default)' : ''}
+                  </option>
+                ))}
+          </select>
+        ) : (
+          <span className="text-[11px] font-medium text-amber-700 dark:text-amber-300">
+            No LLM API key configured
+          </span>
+        )}
+      </div>
+      {selectedOption ? (
+        <p className="mt-1 truncate text-[10px] text-slate-500 dark:text-slate-400">
+          {selectedOption.description}
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export function AiDebuggerPanel({
   tenantId,
   tenantName,
@@ -561,48 +670,123 @@ export function AiDebuggerPanel({
   endTime,
   onTenantAsleep,
 }: AiDebuggerPanelProps) {
-  if (!trace) {
-    return (
-      <div className="space-y-3 p-4 text-xs text-slate-600 dark:text-slate-300">
-        <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center dark:border-slate-800 dark:bg-slate-950/40">
-          <Bot className="mx-auto mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-          <p className="font-semibold text-slate-800 dark:text-slate-100">No Journey Run Selected</p>
-          <p className="mt-1 leading-relaxed text-[11px] text-slate-500 dark:text-slate-400">
-            Search and select an authentication run on the left to diagnose failures, inspect node
-            behavior, and check MFA alignment with the AI Debugger.
-          </p>
-        </div>
+  const [modelsCatalog, setModelsCatalog] = useState<AvailableAiModelsResponse | null>(null);
+  const [loadingModels, setLoadingModels] = useState(true);
+  const [selectedModelKey, setSelectedModelKey] = useState('');
 
-        <dl className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
-          <div className="flex justify-between gap-2">
-            <dt className="text-slate-500 dark:text-slate-400">Tenant</dt>
-            <dd className="font-medium">
-              {tenantName}
-              {isDemo ? ' (Demo)' : ''}
-            </dd>
-          </div>
-          <div className="flex justify-between gap-2">
-            <dt className="text-slate-500 dark:text-slate-400">Caller Role</dt>
-            <dd className="font-mono">{userRole}</dd>
-          </div>
-        </dl>
-      </div>
-    );
+  useEffect(() => {
+    let cancelled = false;
+    async function loadModels() {
+      try {
+        const res = await fetch('/api/ai/models');
+        if (!res.ok) {
+          return;
+        }
+        const data = (await res.json()) as AvailableAiModelsResponse;
+        if (cancelled) return;
+        setModelsCatalog(data);
+
+        let savedKey: string | null = null;
+        try {
+          savedKey = window.localStorage.getItem(MODEL_STORAGE_KEY);
+        } catch {
+          savedKey = null;
+        }
+
+        const hasSaved =
+          savedKey &&
+          data.models.some((opt) => toModelKey(opt.provider, opt.id) === savedKey);
+        const fallbackKey = toModelKey(data.defaultProvider, data.defaultModel);
+        const resolvedKey = hasSaved
+          ? savedKey!
+          : data.models.some((opt) => toModelKey(opt.provider, opt.id) === fallbackKey)
+            ? fallbackKey
+            : data.models[0]
+              ? toModelKey(data.models[0].provider, data.models[0].id)
+              : '';
+        setSelectedModelKey(resolvedKey);
+      } catch {
+        // Leave catalog null; POST /api/ai/debug falls back to server defaults
+      } finally {
+        if (!cancelled) {
+          setLoadingModels(false);
+        }
+      }
+    }
+    void loadModels();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  function handleSelectModelKey(nextKey: string) {
+    setSelectedModelKey(nextKey);
+    try {
+      window.localStorage.setItem(MODEL_STORAGE_KEY, nextKey);
+    } catch {
+      // Ignore storage errors in restricted contexts
+    }
   }
 
+  const activeSelection = useMemo(() => {
+    if (!modelsCatalog || !selectedModelKey) {
+      return undefined;
+    }
+    return modelsCatalog.models.find(
+      (opt) => toModelKey(opt.provider, opt.id) === selectedModelKey,
+    );
+  }, [modelsCatalog, selectedModelKey]);
+
   return (
-    <AiDebuggerChatSession
-      key={`${tenantId}:${trace.run.trackingId}:${userRole}`}
-      tenantId={tenantId}
-      tenantName={tenantName}
-      isDemo={isDemo}
-      userRole={userRole}
-      trace={trace}
-      selectedNodeId={selectedNodeId}
-      activeStepIndex={activeStepIndex}
-      beginTime={beginTime}
-      endTime={endTime}
-      onTenantAsleep={onTenantAsleep}
-    />
+    <div className="flex flex-col">
+      <ModelPickerBar
+        catalog={modelsCatalog}
+        loading={loadingModels}
+        selectedKey={selectedModelKey}
+        onSelectKey={handleSelectModelKey}
+      />
+      {!trace ? (
+        <div className="space-y-3 p-4 text-xs text-slate-600 dark:text-slate-300">
+          <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center dark:border-slate-800 dark:bg-slate-950/40">
+            <Bot className="mx-auto mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <p className="font-semibold text-slate-800 dark:text-slate-100">No Journey Run Selected</p>
+            <p className="mt-1 leading-relaxed text-[11px] text-slate-500 dark:text-slate-400">
+              Search and select an authentication run on the left to diagnose failures, inspect node
+              behavior, and check MFA alignment with the AI Debugger.
+            </p>
+          </div>
+
+          <dl className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/50">
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-500 dark:text-slate-400">Tenant</dt>
+              <dd className="font-medium">
+                {tenantName}
+                {isDemo ? ' (Demo)' : ''}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt className="text-slate-500 dark:text-slate-400">Caller Role</dt>
+              <dd className="font-mono">{userRole}</dd>
+            </div>
+          </dl>
+        </div>
+      ) : (
+        <AiDebuggerChatSession
+          key={`${tenantId}:${trace.run.trackingId}:${userRole}`}
+          tenantId={tenantId}
+          tenantName={tenantName}
+          isDemo={isDemo}
+          userRole={userRole}
+          trace={trace}
+          selectedNodeId={selectedNodeId}
+          activeStepIndex={activeStepIndex}
+          beginTime={beginTime}
+          endTime={endTime}
+          selectedProvider={activeSelection?.provider}
+          selectedModel={activeSelection?.id}
+          onTenantAsleep={onTenantAsleep}
+        />
+      )}
+    </div>
   );
 }

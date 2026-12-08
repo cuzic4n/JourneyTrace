@@ -52,6 +52,8 @@ const aiDebugRequestSchema = z.object({
   endTime: z.string().trim().optional(),
   selectedNodeId: z.string().trim().nullable().optional(),
   activeStepIndex: z.number().int().min(0).nullable().optional(),
+  provider: z.enum(['google', 'openai', 'anthropic']).optional(),
+  model: z.string().trim().min(1).max(120).optional(),
   messages: z.array(z.unknown()).min(1, 'At least one chat message is required'),
 });
 
@@ -140,7 +142,10 @@ export async function POST(request: Request) {
       logProvider = new AicLogProvider(tenant);
     }
 
-    const model = resolveAiModel();
+    const model = resolveAiModel(process.env, {
+      provider: parsed.provider,
+      model: parsed.model,
+    });
 
     const rawTrace = await logProvider.getRunTrace({
       trackingId,

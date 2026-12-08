@@ -43,7 +43,7 @@ Required and optional `.env` variables:
 | `TENANT_ENCRYPTION_KEY` | **Yes** | 32-byte key (64 hex chars or base64) used for AES-256-GCM encryption of tenant JWKs and Log API secrets. |
 | `SESSION_SECRET` | **Yes** | 32-byte random secret reserved for deployment secret parity alongside PostgreSQL-backed 256-bit hashed sessions. |
 | `AI_PROVIDER` | No | `google` (default), `openai`, or `anthropic`. |
-| `AI_MODEL` | No | Optional model override (defaults: `gemini-2.5-flash`, `gpt-4.1-mini`, `claude-sonnet-4-5`). |
+| `AI_MODEL` | No | Optional default model override (defaults: `gemini-4-hydrogen`, `gpt-4.1-mini`, `claude-sonnet-4-5`). Engineers can also switch between configured models (e.g., `gemini-4-hydrogen`, `gemini-4-argon`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`) live inside the AI Debugger panel. |
 | `GOOGLE_GENERATIVE_AI_API_KEY` | For AI (`google`) | API key when `AI_PROVIDER=google`. |
 | `OPENAI_API_KEY` | For AI (`openai`) | API key when `AI_PROVIDER=openai`. |
 | `ANTHROPIC_API_KEY` | For AI (`anthropic`) | API key when `AI_PROVIDER=anthropic`. |

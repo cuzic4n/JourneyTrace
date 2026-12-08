@@ -585,4 +585,67 @@ describe('POST /api/ai/debug', () => {
 
     expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('bob');
   });
+
+  it('forwards explicit curated model selection to resolveAiModel and rejects unallowlisted models with 400', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-google-key';
+
+    const badRes = await debugPost(
+      new Request('http://localhost:3000/api/ai/debug', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: DEMO_TENANT_ID,
+          trackingId: 'trk-demo-script-fail-001',
+          provider: 'google',
+          model: 'not-a-real-model',
+          messages: [makeUserUiMessage('Why did this fail?')],
+        }),
+      }),
+    );
+    expect(badRes.status).toBe(400);
+    expect(await badRes.json()).toMatchObject({ code: 'INVALID_AI_MODEL' });
+
+    const mockModel = new MockLanguageModelV3({
+      doStream: async () => ({
+        stream: simulateReadableStream({
+          chunks: [
+            { type: 'text-start', id: 'txt-carbon' },
+            { type: 'text-delta', id: 'txt-carbon', delta: 'Analyzed with Carbon.' },
+            { type: 'text-end', id: 'txt-carbon' },
+            {
+              type: 'finish',
+              finishReason: { unified: 'stop', raw: undefined },
+              logprobs: undefined,
+              usage: {
+                inputTokens: { total: 40, noCache: 40, cacheRead: undefined, cacheWrite: undefined },
+                outputTokens: { total: 5, text: 5, reasoning: undefined },
+              },
+            },
+          ],
+        }),
+      }),
+    });
+    const resolveSpy = vi.spyOn(aiModelMod, 'resolveAiModel').mockReturnValue(mockModel);
+
+    const okRes = await debugPost(
+      new Request('http://localhost:3000/api/ai/debug', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: DEMO_TENANT_ID,
+          trackingId: 'trk-demo-script-fail-001',
+          provider: 'google',
+          model: 'gemini-4-carbon',
+          messages: [makeUserUiMessage('Why did this fail?')],
+        }),
+      }),
+    );
+    expect(okRes.status).toBe(200);
+    await okRes.text();
+    expect(resolveSpy).toHaveBeenCalledWith(process.env, {
+      provider: 'google',
+      model: 'gemini-4-carbon',
+    });
+  });
 });

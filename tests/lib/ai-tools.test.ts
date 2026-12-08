@@ -10,7 +10,8 @@ import {
 import { DEMO_TENANT_ID, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { reconstructRunTrace } from '@/lib/logs/correlator';
 import type { LogProvider } from '@/lib/logs/provider';
-import { resolveAiModel, AiConfigurationError } from '@/lib/ai/model';
+import { resolveAiModel, listAvailableAiModels, AiConfigurationError } from '@/lib/ai/model';
+import { HttpRequestError } from '@/lib/auth/rbac';
 import { buildDebuggerSystemPrompt } from '@/lib/ai/system-prompt';
 import { createDebuggerTools } from '@/lib/ai/tools';
 
@@ -327,7 +328,79 @@ describe('AI model resolver', () => {
     });
     expect(defaultGoogle).toBeDefined();
     expect(typeof defaultGoogle).toBe('object');
-    expect((defaultGoogle as { modelId?: string }).modelId).toBe('gemini-2.5-flash');
+    expect((defaultGoogle as { modelId?: string }).modelId).toBe('gemini-4-hydrogen');
+
+    const explicitNeon = resolveAiModel(
+      {
+        NODE_ENV: 'test',
+        GOOGLE_GENERATIVE_AI_API_KEY: 'test-google-key',
+      },
+      { provider: 'google', model: 'gemini-4-neon' },
+    );
+    expect((explicitNeon as { modelId?: string }).modelId).toBe('gemini-4-neon');
+
+    const explicitCarbon = resolveAiModel(
+      {
+        NODE_ENV: 'test',
+        GOOGLE_GENERATIVE_AI_API_KEY: 'test-google-key',
+      },
+      { provider: 'google', model: 'gemini-4-carbon' },
+    );
+    expect((explicitCarbon as { modelId?: string }).modelId).toBe('gemini-4-carbon');
+
+    const explicitArgon = resolveAiModel(
+      {
+        NODE_ENV: 'test',
+        GOOGLE_GENERATIVE_AI_API_KEY: 'test-google-key',
+      },
+      { provider: 'google', model: 'gemini-4-argon' },
+    );
+    expect((explicitArgon as { modelId?: string }).modelId).toBe('gemini-4-argon');
+
+    try {
+      resolveAiModel(
+        {
+          NODE_ENV: 'test',
+          GOOGLE_GENERATIVE_AI_API_KEY: 'test-google-key',
+        },
+        { provider: 'google', model: 'unallowlisted-model-x' },
+      );
+      throw new Error('Expected HttpRequestError');
+    } catch (err) {
+      expect(err).toBeInstanceOf(HttpRequestError);
+      expect((err as HttpRequestError).status).toBe(400);
+      expect((err as HttpRequestError).code).toBe('INVALID_AI_MODEL');
+    }
+
+    const customEnvOverride = resolveAiModel(
+      {
+        NODE_ENV: 'test',
+        AI_PROVIDER: 'google',
+        AI_MODEL: 'gemini-custom-preview',
+        GOOGLE_GENERATIVE_AI_API_KEY: 'test-google-key',
+      },
+      { provider: 'google', model: 'gemini-custom-preview' },
+    );
+    expect((customEnvOverride as { modelId?: string }).modelId).toBe('gemini-custom-preview');
+
+    const available = listAvailableAiModels({
+      NODE_ENV: 'test',
+      AI_PROVIDER: 'google',
+      GOOGLE_GENERATIVE_AI_API_KEY: 'secret-google-key',
+      OPENAI_API_KEY: 'secret-openai-key',
+    });
+    expect(available.configured).toBe(true);
+    expect(available.defaultProvider).toBe('google');
+    expect(available.defaultModel).toBe('gemini-4-hydrogen');
+    expect(available.configuredProviders).toEqual(['google', 'openai']);
+    expect(available.models.map((m) => m.id)).toContain('gemini-4-hydrogen');
+    expect(available.models.map((m) => m.id)).toContain('gemini-4-neon');
+    expect(available.models.map((m) => m.id)).toContain('gemini-4-carbon');
+    expect(available.models.map((m) => m.id)).toContain('gemini-4-argon');
+    expect(available.models.map((m) => m.id)).toContain('gemini-3.5-flash-lite');
+    expect(available.models.map((m) => m.id)).toContain('gpt-4.1-mini');
+    expect(JSON.stringify(available)).not.toContain('secret-google-key');
+    expect(JSON.stringify(available)).not.toContain('secret-openai-key');
 
     const customOpenAi = resolveAiModel({
       NODE_ENV: 'test',
