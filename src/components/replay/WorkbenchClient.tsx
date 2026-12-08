@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -8,6 +8,8 @@ import {
   Bot,
   Loader2,
   LogOut,
+  Maximize2,
+  Minimize2,
   PanelLeftOpen,
   ScrollText,
   Server,
@@ -184,7 +186,52 @@ export function WorkbenchClient({
   const [mfaDrawerOpen, setMfaDrawerOpen] = useState(false);
   const [drawerUserSeed, setDrawerUserSeed] = useState<string | null>(null);
   const [aiPanelOpen, setAiPanelOpen] = useState(false);
+  const [aiPanelWidth, setAiPanelWidth] = useState(480);
+  const [aiPanelExpanded, setAiPanelExpanded] = useState(false);
+  const [isResizingAiPanel, setIsResizingAiPanel] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  useEffect(() => {
+    if (!aiPanelExpanded) return;
+    function onKeyDown(e: globalThis.KeyboardEvent) {
+      if (e.key === 'Escape') {
+        setAiPanelExpanded(false);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [aiPanelExpanded]);
+
+  const handleAiResizePointerDown = useCallback(
+    (event: ReactPointerEvent<HTMLDivElement>) => {
+      if (aiPanelExpanded) return;
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = aiPanelWidth;
+      setIsResizingAiPanel(true);
+
+      const handlePointerMove = (moveEvent: PointerEvent) => {
+        const maxWidth = Math.min(960, Math.floor(window.innerWidth * 0.68));
+        const nextWidth = Math.max(
+          380,
+          Math.min(maxWidth, startWidth + (startX - moveEvent.clientX)),
+        );
+        setAiPanelWidth(nextWidth);
+      };
+
+      const handlePointerUp = () => {
+        setIsResizingAiPanel(false);
+        window.removeEventListener('pointermove', handlePointerMove);
+        window.removeEventListener('pointerup', handlePointerUp);
+      };
+
+      window.addEventListener('pointermove', handlePointerMove);
+      window.addEventListener('pointerup', handlePointerUp);
+    },
+    [aiPanelExpanded, aiPanelWidth],
+  );
 
   const activeRequestRef = useRef(0);
   const testActivityIdRef = useRef<string | null>(null);
@@ -1473,57 +1520,117 @@ export function WorkbenchClient({
             ) : null}
           </div>
 
-          {/* Right Collapsible AI Debugger Panel Slot */}
+          {/* Right Collapsible / Resizable / Fullscreen AI Debugger Panel Slot */}
           {aiPanelOpen ? (
-            <aside
-              aria-label="AI Debugger side panel"
-              className="w-full shrink-0 rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900 xl:w-[400px]"
-            >
-              <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-                <div className="flex items-center gap-2">
-                  <Bot className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-                  <h2 className="text-sm font-semibold">AI Debugger</h2>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setAiPanelOpen(false)}
-                  aria-label="Close AI Debugger panel"
-                  className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                >
-                  <X className="h-4 w-4" aria-hidden="true" />
-                </button>
-              </div>
-
-              {renderAiPanel ? (
-                renderAiPanel({
-                  tenantId: selectedTenant?.id ?? DEMO_TENANT_ID,
-                  tenantName: selectedTenant?.name ?? 'Tenant',
-                  isDemo,
-                  userRole: user.role,
-                  trace,
-                  journey,
-                  selectedNodeId,
-                  activeStepIndex,
-                })
-              ) : (
-                <AiDebuggerPanel
-                  tenantId={selectedTenant?.id ?? DEMO_TENANT_ID}
-                  tenantName={selectedTenant?.name ?? 'Tenant'}
-                  isDemo={isDemo}
-                  userRole={user.role}
-                  trace={trace}
-                  journey={journey}
-                  selectedNodeId={selectedNodeId}
-                  activeStepIndex={activeStepIndex}
-                  beginTime={activeTraceWindow?.beginTime}
-                  endTime={activeTraceWindow?.endTime}
-                  debugSources={activeDebugSources}
-                  onTenantAsleep={(message, httpStatus) => {
-                    setAsleepError({ message, httpStatus });
-                  }}
+            <>
+              {aiPanelExpanded ? (
+                <div
+                  aria-hidden="true"
+                  onClick={() => setAiPanelExpanded(false)}
+                  className="fixed inset-0 z-40 bg-slate-950/50 backdrop-blur-xs"
                 />
-              )}
-            </aside>
+              ) : null}
+              <aside
+                aria-label="AI Debugger side panel"
+                style={
+                  !aiPanelExpanded
+                    ? ({ '--ai-panel-width': `${aiPanelWidth}px` } as CSSProperties)
+                    : undefined
+                }
+                className={
+                  aiPanelExpanded
+                    ? 'fixed inset-4 z-50 flex flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900 sm:inset-6'
+                    : `relative flex w-full shrink-0 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-4 lg:h-[calc(100vh-11rem)] lg:min-h-[540px] lg:w-[var(--ai-panel-width)] ${
+                        isResizingAiPanel ? 'select-none ring-2 ring-blue-500/30' : ''
+                      }`
+                }
+              >
+                {!aiPanelExpanded ? (
+                  <div
+                    role="separator"
+                    aria-orientation="vertical"
+                    aria-label="Drag to resize AI Debugger width (double-click to reset)"
+                    title="Drag left or right to resize (double-click to reset)"
+                    onPointerDown={handleAiResizePointerDown}
+                    onDoubleClick={() => setAiPanelWidth(480)}
+                    className="group/resizer hidden lg:flex absolute inset-y-0 left-0 z-20 w-2.5 cursor-col-resize items-center justify-center hover:bg-blue-500/10"
+                  >
+                    <span className="h-10 w-1 rounded-full bg-slate-300 transition-colors group-hover/resizer:bg-blue-500 dark:bg-slate-700" />
+                  </div>
+                ) : null}
+
+                <div className="flex shrink-0 items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+                  <div className="flex items-center gap-2">
+                    <Bot className="h-4 w-4 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                    <h2 className="text-sm font-semibold">AI Debugger</h2>
+                    {!aiPanelExpanded ? (
+                      <span className="hidden text-[10px] text-slate-400 lg:inline">
+                        • drag left edge to widen
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center gap-1">
+                    <button
+                      type="button"
+                      onClick={() => setAiPanelExpanded((prev) => !prev)}
+                      aria-label={
+                        aiPanelExpanded ? 'Exit full screen AI Debugger' : 'Expand AI Debugger to full screen'
+                      }
+                      title={aiPanelExpanded ? 'Exit full screen (Esc)' : 'Full screen'}
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      {aiPanelExpanded ? (
+                        <Minimize2 className="h-4 w-4" aria-hidden="true" />
+                      ) : (
+                        <Maximize2 className="h-4 w-4" aria-hidden="true" />
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setAiPanelExpanded(false);
+                        setAiPanelOpen(false);
+                      }}
+                      aria-label="Close AI Debugger panel"
+                      className="inline-flex h-7 w-7 items-center justify-center rounded-md text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                    >
+                      <X className="h-4 w-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                {renderAiPanel ? (
+                  renderAiPanel({
+                    tenantId: selectedTenant?.id ?? DEMO_TENANT_ID,
+                    tenantName: selectedTenant?.name ?? 'Tenant',
+                    isDemo,
+                    userRole: user.role,
+                    trace,
+                    journey,
+                    selectedNodeId,
+                    activeStepIndex,
+                  })
+                ) : (
+                  <AiDebuggerPanel
+                    tenantId={selectedTenant?.id ?? DEMO_TENANT_ID}
+                    tenantName={selectedTenant?.name ?? 'Tenant'}
+                    isDemo={isDemo}
+                    userRole={user.role}
+                    trace={trace}
+                    journey={journey}
+                    selectedNodeId={selectedNodeId}
+                    activeStepIndex={activeStepIndex}
+                    beginTime={activeTraceWindow?.beginTime}
+                    endTime={activeTraceWindow?.endTime}
+                    debugSources={activeDebugSources}
+                    isExpanded={aiPanelExpanded}
+                    onTenantAsleep={(message, httpStatus) => {
+                      setAsleepError({ message, httpStatus });
+                    }}
+                  />
+                )}
+              </aside>
+            </>
           ) : null}
         </div>
       </main>

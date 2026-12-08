@@ -14,7 +14,10 @@ import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
 import {
   AlertTriangle,
   Bot,
+  Check,
+  ChevronDown,
   ChevronRight,
+  Copy,
   Lock,
   RotateCcw,
   Send,
@@ -32,6 +35,7 @@ import type {
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import type { DebugLogSource } from '@/lib/logs/sources';
+import { AiMarkdown } from './AiMarkdown';
 
 const MODEL_STORAGE_KEY = 'pingy.ai.model';
 
@@ -57,6 +61,7 @@ export interface AiDebuggerPanelProps {
   beginTime?: string;
   endTime?: string;
   debugSources?: DebugLogSource[];
+  isExpanded?: boolean;
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
 
@@ -136,6 +141,58 @@ function formatJsonBlock(value: unknown): string {
   }
 }
 
+function CopyResponseButton({ text }: { text: string }) {
+  const [copied, setCopied] = useState(false);
+  const timerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+    };
+  }, []);
+
+  if (!text.trim()) return null;
+
+  async function handleCopy() {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      if (timerRef.current !== null) {
+        window.clearTimeout(timerRef.current);
+      }
+      timerRef.current = window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard errors
+    }
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => void handleCopy()}
+      aria-label="Copy AI response"
+      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-slate-500 transition-colors hover:bg-slate-200/70 hover:text-slate-800 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+    >
+      {copied ? (
+        <>
+          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+          <span>Copied</span>
+        </>
+      ) : (
+        <>
+          <Copy className="h-3 w-3" aria-hidden="true" />
+          <span>Copy</span>
+        </>
+      )}
+    </button>
+  );
+}
+
 interface AiDebuggerChatSessionProps {
   tenantId: string;
   tenantName: string;
@@ -149,6 +206,7 @@ interface AiDebuggerChatSessionProps {
   selectedProvider?: AiProvider;
   selectedModel?: string;
   debugSources?: DebugLogSource[];
+  isExpanded?: boolean;
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
 
@@ -165,10 +223,12 @@ function AiDebuggerChatSession({
   selectedProvider,
   selectedModel,
   debugSources,
+  isExpanded = false,
   onTenantAsleep,
 }: AiDebuggerChatSessionProps) {
   const inputId = useId();
   const [input, setInput] = useState('');
+  const [promptsOpen, setPromptsOpen] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const chatId = `${tenantId}:${trace.run.trackingId}:${userRole}`;
@@ -267,10 +327,12 @@ function AiDebuggerChatSession({
         ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300'
         : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/60 dark:text-amber-300';
 
+  const showQuickPrompts = messages.length === 0 || promptsOpen;
+
   return (
-    <div className="flex flex-col">
+    <div className="flex min-h-0 flex-1 flex-col">
       {/* Run Context & RBAC Strip */}
-      <div className="space-y-2 border-b border-slate-200 bg-slate-50/70 px-4 py-3 text-xs dark:border-slate-800 dark:bg-slate-950/40">
+      <div className="shrink-0 space-y-1.5 border-b border-slate-200 bg-slate-50/70 px-4 py-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/40">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <span
@@ -283,21 +345,39 @@ function AiDebuggerChatSession({
             </span>
           </div>
 
-          {messages.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => {
-                clearError();
-                setMessages([]);
-              }}
-              disabled={isStreaming}
-              aria-label="Clear conversation"
-              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
-            >
-              <Trash2 className="h-3 w-3" aria-hidden="true" />
-              <span>Clear</span>
-            </button>
-          ) : null}
+          <div className="flex items-center gap-1.5">
+            {messages.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => setPromptsOpen((prev) => !prev)}
+                aria-expanded={showQuickPrompts}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <span>Prompts</span>
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform ${showQuickPrompts ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            ) : null}
+
+            {messages.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  clearError();
+                  setMessages([]);
+                }}
+                disabled={isStreaming}
+                aria-label="Clear conversation"
+                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+              >
+                <Trash2 className="h-3 w-3" aria-hidden="true" />
+                <span>Clear</span>
+              </button>
+            ) : null}
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600 dark:text-slate-400">
@@ -338,28 +418,31 @@ function AiDebuggerChatSession({
       </div>
 
       {/* Quick Prompts */}
-      <div className="border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
-        <p className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-          <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-          <span>Quick Prompts</span>
-        </p>
-        <div className="flex flex-wrap gap-1.5">
-          {QUICK_PROMPTS.map((prompt) => (
-            <button
-              key={prompt}
-              type="button"
-              disabled={isStreaming}
-              onClick={() => handleSendText(prompt)}
-              className="inline-flex min-h-7 items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-blue-700 dark:hover:bg-blue-950/60 dark:hover:text-blue-200"
-            >
-              {prompt}
-            </button>
-          ))}
+      {showQuickPrompts ? (
+        <div className="shrink-0 border-b border-slate-200 px-4 py-2.5 dark:border-slate-800">
+          <p className="mb-1.5 flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            <Sparkles className="h-3 w-3 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <span>Quick Prompts</span>
+          </p>
+          <div className="flex flex-wrap gap-1.5">
+            {QUICK_PROMPTS.map((prompt) => (
+              <button
+                key={prompt}
+                type="button"
+                disabled={isStreaming}
+                onClick={() => handleSendText(prompt)}
+                className="inline-flex min-h-7 items-center rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-left text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200 dark:hover:border-blue-700 dark:hover:bg-blue-950/60 dark:hover:text-blue-200"
+              >
+                {prompt}
+              </button>
+            ))}
+          </div>
         </div>
-      </div>
+      ) : null}
 
       {/* Messages List */}
-      <div className="max-h-[460px] min-h-[240px] space-y-3 overflow-y-auto px-4 py-3 text-xs">
+      <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 text-xs">
+        <div className={isExpanded ? 'mx-auto w-full max-w-4xl space-y-3' : 'space-y-3'}>
         {messages.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50/60 p-4 text-center text-slate-500 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400">
             <Bot className="mx-auto mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
@@ -374,103 +457,190 @@ function AiDebuggerChatSession({
         ) : (
           messages.map((message) => {
             const isUser = message.role === 'user';
+            const fullResponseText = !isUser
+              ? message.parts
+                  .filter((p): p is { type: 'text'; text: string } => p.type === 'text')
+                  .map((p) => p.text)
+                  .join('\n\n')
+              : '';
+
+            type MessageGroup =
+              | { kind: 'text'; text: string; key: string }
+              | { kind: 'tools'; tools: Array<Extract<(typeof message.parts)[number], { type: string }>>; key: string };
+
+            const groups: MessageGroup[] = [];
+            message.parts.forEach((part, idx) => {
+              if (part.type === 'text') {
+                if (part.text) {
+                  groups.push({ kind: 'text', text: part.text, key: `${message.id}-text-${idx}` });
+                }
+              } else if (isToolUIPart(part)) {
+                const last = groups[groups.length - 1];
+                if (last && last.kind === 'tools') {
+                  last.tools.push(part);
+                } else {
+                  groups.push({
+                    kind: 'tools',
+                    tools: [part],
+                    key: `${message.id}-tools-${idx}`,
+                  });
+                }
+              }
+            });
+
             return (
               <article
                 key={message.id}
                 aria-label={isUser ? 'User prompt' : 'AI Debugger response'}
-                className={`rounded-xl border p-3 ${
+                className={`rounded-xl border p-3.5 ${
                   isUser
-                    ? 'ml-5 border-blue-200 bg-blue-50/80 text-slate-900 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-slate-100'
-                    : 'mr-2 border-slate-200 bg-slate-50/70 text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-100'
+                    ? 'ml-6 border-blue-200 bg-blue-50/80 text-slate-900 dark:border-blue-900/70 dark:bg-blue-950/40 dark:text-slate-100'
+                    : 'border-slate-200 bg-slate-50/70 text-slate-900 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-100'
                 }`}
               >
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                <div className="mb-2 flex items-center justify-between gap-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                   <span>{isUser ? 'You' : 'AI Debugger'}</span>
+                  {!isUser ? <CopyResponseButton text={fullResponseText} /> : null}
                 </div>
 
-                <div className="space-y-2">
-                  {message.parts.map((part, idx) => {
-                    if (part.type === 'text') {
-                      if (!part.text) return null;
-                      return (
-                        <div
-                          key={`${message.id}-text-${idx}`}
-                          className="whitespace-pre-wrap break-words leading-relaxed text-slate-800 dark:text-slate-200"
-                        >
-                          {part.text}
-                        </div>
-                      );
-                    }
-
-                    if (isToolUIPart(part)) {
-                      const toolName = getToolName(part);
-                      const statusMeta = getToolStatusMeta(part.state);
-                      const inputText = formatJsonBlock(part.input);
-                      const outputText =
-                        part.state === 'output-available'
-                          ? formatJsonBlock(part.output)
-                          : part.state === 'output-error'
-                            ? part.errorText
-                            : '';
-
-                      return (
-                        <details
-                          key={part.toolCallId || `${message.id}-tool-${idx}`}
-                          className="group rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
-                        >
-                          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/70">
-                            <span className="flex min-w-0 items-center gap-1.5">
-                              <ChevronRight
-                                className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-open:rotate-90"
-                                aria-hidden="true"
-                              />
-                              <Wrench className="h-3 w-3 shrink-0 text-slate-500" aria-hidden="true" />
-                              <code className="truncate font-mono">{toolName}</code>
-                            </span>
-                            <span
-                              className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${statusMeta.className}`}
-                            >
-                              {statusMeta.label}
-                            </span>
-                          </summary>
-
-                          <div className="space-y-2 border-t border-slate-200 p-2.5 text-[11px] dark:border-slate-800">
-                            {inputText ? (
-                              <div>
-                                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                  Input
-                                </div>
-                                <pre
-                                  role="region"
-                                  aria-label={`${toolName} input`}
-                                  tabIndex={0}
-                                  className="max-h-36 overflow-auto rounded bg-slate-950 p-2 font-mono text-[10px] text-slate-100"
-                                >
-                                  <code>{inputText}</code>
-                                </pre>
-                              </div>
-                            ) : null}
-                            {outputText ? (
-                              <div>
-                                <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                                  {part.state === 'output-error' ? 'Error' : 'Output'}
-                                </div>
-                                <pre
-                                  role="region"
-                                  aria-label={`${toolName} output`}
-                                  tabIndex={0}
-                                  className="max-h-48 overflow-auto rounded bg-slate-950 p-2 font-mono text-[10px] text-slate-100"
-                                >
-                                  <code>{outputText}</code>
-                                </pre>
-                              </div>
-                            ) : null}
+                <div className="space-y-3">
+                  {groups.map((group) => {
+                    if (group.kind === 'text') {
+                      if (isUser) {
+                        return (
+                          <div
+                            key={group.key}
+                            className="whitespace-pre-wrap break-words leading-relaxed text-slate-800 dark:text-slate-200"
+                          >
+                            {group.text}
                           </div>
-                        </details>
+                        );
+                      }
+                      return (
+                        <AiMarkdown
+                          key={group.key}
+                          content={group.text}
+                          isExpanded={isExpanded}
+                        />
                       );
                     }
 
-                    return null;
+                    const toolParts = group.tools.filter((t) => isToolUIPart(t));
+                    const uniqueNames = Array.from(new Set(toolParts.map((t) => getToolName(t))));
+                    const anyRunning = toolParts.some(
+                      (t) =>
+                        t.state !== 'output-available' &&
+                        t.state !== 'output-error' &&
+                        t.state !== 'output-denied',
+                    );
+                    const anyError = toolParts.some((t) => t.state === 'output-error');
+                    const anyDenied = toolParts.some((t) => t.state === 'output-denied');
+                    const groupStatusMeta = anyRunning
+                      ? getToolStatusMeta('input-streaming')
+                      : anyError
+                        ? getToolStatusMeta('output-error')
+                        : anyDenied
+                          ? getToolStatusMeta('output-denied')
+                          : getToolStatusMeta('output-available');
+
+                    return (
+                      <details
+                        key={group.key}
+                        className="group/tools rounded-lg border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] font-medium text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800/70">
+                          <span className="flex min-w-0 items-center gap-1.5">
+                            <ChevronRight
+                              className="h-3.5 w-3.5 shrink-0 text-slate-400 transition-transform group-open/tools:rotate-90"
+                              aria-hidden="true"
+                            />
+                            <Wrench className="h-3 w-3 shrink-0 text-slate-500" aria-hidden="true" />
+                            <span className="truncate">
+                              Used {toolParts.length} tool{toolParts.length === 1 ? '' : 's'}:{' '}
+                              <code className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                {uniqueNames.join(', ')}
+                              </code>
+                            </span>
+                          </span>
+                          <span
+                            className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${groupStatusMeta.className}`}
+                          >
+                            {groupStatusMeta.label}
+                          </span>
+                        </summary>
+
+                        <div className="space-y-1.5 border-t border-slate-200 p-2 dark:border-slate-800">
+                          {toolParts.map((part, tIdx) => {
+                            const toolName = getToolName(part);
+                            const statusMeta = getToolStatusMeta(part.state);
+                            const inputText = formatJsonBlock(part.input);
+                            const outputText =
+                              part.state === 'output-available'
+                                ? formatJsonBlock(part.output)
+                                : part.state === 'output-error'
+                                  ? part.errorText
+                                  : '';
+
+                            return (
+                              <details
+                                key={part.toolCallId || `${group.key}-${tIdx}`}
+                                className="group/item rounded-md border border-slate-200/80 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60"
+                              >
+                                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-2 py-1 text-[11px] font-medium text-slate-700 hover:bg-slate-100/70 dark:text-slate-200 dark:hover:bg-slate-800/60">
+                                  <span className="flex min-w-0 items-center gap-1.5">
+                                    <ChevronRight
+                                      className="h-3 w-3 shrink-0 text-slate-400 transition-transform group-open/item:rotate-90"
+                                      aria-hidden="true"
+                                    />
+                                    <code className="truncate font-mono text-[10px]">
+                                      {toolName}
+                                    </code>
+                                  </span>
+                                  <span
+                                    className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] font-semibold ${statusMeta.className}`}
+                                  >
+                                    {statusMeta.label}
+                                  </span>
+                                </summary>
+
+                                <div className="space-y-2 border-t border-slate-200 p-2 text-[11px] dark:border-slate-800">
+                                  {inputText ? (
+                                    <div>
+                                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        Input
+                                      </div>
+                                      <pre
+                                        role="region"
+                                        aria-label={`${toolName} input`}
+                                        tabIndex={0}
+                                        className="max-h-36 overflow-auto rounded bg-slate-950 p-2 font-mono text-[10px] text-slate-100"
+                                      >
+                                        <code>{inputText}</code>
+                                      </pre>
+                                    </div>
+                                  ) : null}
+                                  {outputText ? (
+                                    <div>
+                                      <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                                        {part.state === 'output-error' ? 'Error' : 'Output'}
+                                      </div>
+                                      <pre
+                                        role="region"
+                                        aria-label={`${toolName} output`}
+                                        tabIndex={0}
+                                        className="max-h-48 overflow-auto rounded bg-slate-950 p-2 font-mono text-[10px] text-slate-100"
+                                      >
+                                        <code>{outputText}</code>
+                                      </pre>
+                                    </div>
+                                  ) : null}
+                                </div>
+                              </details>
+                            );
+                          })}
+                        </div>
+                      </details>
+                    );
                   })}
                 </div>
               </article>
@@ -542,38 +712,41 @@ function AiDebuggerChatSession({
         ) : null}
 
         <div ref={messagesEndRef} />
+        </div>
       </div>
 
       {/* Prompt Input Form */}
       <form
         onSubmit={handleFormSubmit}
-        className="space-y-2 border-t border-slate-200 p-3 dark:border-slate-800"
+        className="shrink-0 border-t border-slate-200 p-3 dark:border-slate-800"
       >
-        <label htmlFor={inputId} className="sr-only">
-          Ask the AI Debugger about this journey run
-        </label>
-        <textarea
-          id={inputId}
-          rows={2}
-          value={input}
-          onChange={(e) => setInput(e.target.value)}
-          onKeyDown={handleTextareaKeyDown}
-          disabled={isStreaming}
-          placeholder="Ask why this run failed, check MFA alignment, or draft a ticket summary…"
-          className="w-full resize-y rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-        />
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-[10px] text-slate-500 dark:text-slate-400">
-            Enter to send • Shift+Enter for newline
-          </span>
-          <button
-            type="submit"
-            disabled={isStreaming || !input.trim()}
-            className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50"
-          >
-            <Send className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Send</span>
-          </button>
+        <div className={isExpanded ? 'mx-auto w-full max-w-4xl space-y-2' : 'space-y-2'}>
+          <label htmlFor={inputId} className="sr-only">
+            Ask the AI Debugger about this journey run
+          </label>
+          <textarea
+            id={inputId}
+            rows={isExpanded ? 3 : 2}
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            onKeyDown={handleTextareaKeyDown}
+            disabled={isStreaming}
+            placeholder="Ask why this run failed, check MFA alignment, or draft a ticket summary…"
+            className="w-full resize-y rounded-lg border border-slate-300 bg-slate-50 px-3 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          />
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10px] text-slate-500 dark:text-slate-400">
+              Enter to send • Shift+Enter for newline
+            </span>
+            <button
+              type="submit"
+              disabled={isStreaming || !input.trim()}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-50"
+            >
+              <Send className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Send</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>
@@ -675,6 +848,7 @@ export function AiDebuggerPanel({
   beginTime,
   endTime,
   debugSources,
+  isExpanded = false,
   onTenantAsleep,
 }: AiDebuggerPanelProps) {
   const [modelsCatalog, setModelsCatalog] = useState<AvailableAiModelsResponse | null>(null);
@@ -745,15 +919,17 @@ export function AiDebuggerPanel({
   }, [modelsCatalog, selectedModelKey]);
 
   return (
-    <div className="flex flex-col">
-      <ModelPickerBar
-        catalog={modelsCatalog}
-        loading={loadingModels}
-        selectedKey={selectedModelKey}
-        onSelectKey={handleSelectModelKey}
-      />
+    <div className="flex min-h-0 flex-1 flex-col">
+      <div className="shrink-0">
+        <ModelPickerBar
+          catalog={modelsCatalog}
+          loading={loadingModels}
+          selectedKey={selectedModelKey}
+          onSelectKey={handleSelectModelKey}
+        />
+      </div>
       {!trace ? (
-        <div className="space-y-3 p-4 text-xs text-slate-600 dark:text-slate-300">
+        <div className="flex-1 space-y-3 overflow-y-auto p-4 text-xs text-slate-600 dark:text-slate-300">
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center dark:border-slate-800 dark:bg-slate-950/40">
             <Bot className="mx-auto mb-2 h-5 w-5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
             <p className="font-semibold text-slate-800 dark:text-slate-100">No Journey Run Selected</p>
@@ -792,6 +968,7 @@ export function AiDebuggerPanel({
           selectedProvider={activeSelection?.provider}
           selectedModel={activeSelection?.id}
           debugSources={debugSources}
+          isExpanded={isExpanded}
           onTenantAsleep={onTenantAsleep}
         />
       )}
