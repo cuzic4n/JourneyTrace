@@ -1,11 +1,13 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   BellRing,
   CheckCircle2,
   Fingerprint,
+  Info,
   KeyRound,
   RefreshCw,
   Search,
@@ -14,7 +16,15 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type { MfaFactorType, UserSnapshot } from '@/lib/aic/users';
+import type { MfaFactorType, SafeMfaDevice, UserSnapshot } from '@/lib/aic/users';
+import type { JourneyTrace } from '@/lib/logs/provider';
+import {
+  correlateUserMfaWithTrace,
+  deviceMatchKey,
+  MFA_FACTOR_LABELS,
+  type DeviceRunMatch,
+  type RunMfaActivityItem,
+} from '@/lib/replay/mfa-correlation';
 
 interface UserMfaDrawerProps {
   open: boolean;
@@ -22,6 +32,8 @@ interface UserMfaDrawerProps {
   tenantName: string;
   isDemo: boolean;
   initialUserId?: string | null;
+  trace?: JourneyTrace | null;
+  onJumpToStep?: (stepIndex: number) => void;
   onClose: () => void;
   onTenantAsleep?: (message: string, httpStatus?: number | null) => void;
 }
@@ -100,12 +112,395 @@ function FactorBadge({ factor }: { factor: MfaFactorType }) {
   );
 }
 
+function getDeviceRowAccent(match: DeviceRunMatch | undefined): {
+  rowClass: string;
+  firstCellClass: string;
+  badgeClass: string;
+} {
+  if (!match) {
+    return {
+      rowClass: '',
+      firstCellClass: '',
+      badgeClass: '',
+    };
+  }
+
+  const isConclusive = match.confidence !== 'factor_only';
+  if (match.action === 'failed') {
+    return isConclusive
+      ? {
+          rowClass: 'bg-rose-50/80 dark:bg-rose-950/30',
+          firstCellClass: 'border-l-4 border-l-rose-500',
+          badgeClass:
+            'border-rose-200 bg-rose-100 text-rose-900 dark:border-rose-800 dark:bg-rose-950/80 dark:text-rose-200',
+        }
+      : {
+          rowClass: 'bg-rose-50/45 dark:bg-rose-950/20',
+          firstCellClass: 'border-l-4 border-l-rose-300 dark:border-l-rose-700',
+          badgeClass:
+            'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200',
+        };
+  }
+
+  return isConclusive
+    ? {
+        rowClass: 'bg-emerald-50/70 dark:bg-emerald-950/25',
+        firstCellClass: 'border-l-4 border-l-emerald-500',
+        badgeClass:
+          'border-emerald-200 bg-emerald-100 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-200',
+      }
+    : {
+        rowClass: 'bg-blue-50/50 dark:bg-blue-950/20',
+        firstCellClass: 'border-l-4 border-l-blue-300 dark:border-l-blue-700',
+        badgeClass:
+          'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-200',
+      };
+}
+
+function StepStatusPill({ item }: { item: RunMfaActivityItem }) {
+  const label = item.nodeOutcome ?? (item.status === 'failed' ? 'FAILED' : 'Executed');
+  const style =
+    item.status === 'failed'
+      ? 'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200'
+      : item.status === 'succeeded'
+        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-200'
+        : 'border-slate-200 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300';
+
+  return (
+    <span className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-[10px] font-semibold ${style}`}>
+      {label}
+    </span>
+  );
+}
+
+function orderDevicesWithMatchesFirst(
+  devices: SafeMfaDevice[],
+  deviceMatches: Record<string, DeviceRunMatch>,
+): SafeMfaDevice[] {
+  const matched: SafeMfaDevice[] = [];
+  const unmatched: SafeMfaDevice[] = [];
+  for (const device of devices) {
+    if (deviceMatches[deviceMatchKey(device)]) {
+      matched.push(device);
+    } else {
+      unmatched.push(device);
+    }
+  }
+  return matched.length > 0 ? [...matched, ...unmatched] : devices;
+}
+
+export interface UserMfaSnapshotViewProps {
+  snapshot: UserSnapshot;
+  trace?: JourneyTrace | null;
+  onJumpToStep?: (stepIndex: number) => void;
+}
+
+export function UserMfaSnapshotView({
+  snapshot,
+  trace = null,
+  onJumpToStep,
+}: UserMfaSnapshotViewProps) {
+  const correlation = useMemo(
+    () => correlateUserMfaWithTrace(trace, snapshot),
+    [trace, snapshot],
+  );
+
+  const orderedDevices = useMemo(
+    () => orderDevicesWithMatchesFirst(snapshot.devices, correlation.deviceMatches),
+    [snapshot.devices, correlation.deviceMatches],
+  );
+
+  return (
+    <div className="space-y-5">
+      {/* IDM Summary Card */}
+      <section
+        aria-label="IDM account summary"
+        className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50"
+      >
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {snapshot.userName}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              {snapshot.mail ?? 'No email attribute'} •{' '}
+              <code className="font-mono">{snapshot.id}</code>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                snapshot.accountStatus?.toLowerCase() === 'active' &&
+                !snapshot.isLocked &&
+                !snapshot.isExpired
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/60 dark:text-amber-300'
+              }`}
+            >
+              <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{snapshot.accountStatus ?? 'Unknown'}</span>
+            </span>
+
+            {snapshot.isLocked ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200">
+                <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Locked</span>
+              </span>
+            ) : null}
+
+            {snapshot.isExpired ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200">
+                <span>Expired</span>
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 text-xs sm:grid-cols-3 dark:border-slate-800">
+          <div>
+            <dt className="text-[11px] text-slate-500 dark:text-slate-400">Lockout Until</dt>
+            <dd className="font-medium text-slate-800 dark:text-slate-200">
+              {snapshot.lockoutUntil ? formatIsoDate(snapshot.lockoutUntil) : 'Not locked'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-slate-500 dark:text-slate-400">Account Expiry</dt>
+            <dd className="font-medium text-slate-800 dark:text-slate-200">
+              {snapshot.accountExpiresAt
+                ? formatIsoDate(snapshot.accountExpiresAt)
+                : 'No expiration'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[11px] text-slate-500 dark:text-slate-400">Fetched</dt>
+            <dd className="font-medium text-slate-800 dark:text-slate-200">
+              {formatIsoDate(snapshot.fetchedAt)}
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      {/* Different user guard notice */}
+      {correlation.mismatchReason === 'different_user' ? (
+        <div
+          role="note"
+          className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950/60 dark:text-slate-300"
+        >
+          <Info className="mt-0.5 h-3.5 w-3.5 shrink-0 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+          <span>
+            Showing live profile for <strong>{snapshot.userName}</strong> — journey run correlation
+            is hidden because the active trace belongs to{' '}
+            <strong>{correlation.runPrincipal ?? 'a different user'}</strong>.
+          </span>
+        </div>
+      ) : null}
+
+      {/* MFA Activity in Current Run */}
+      {correlation.appliesToSnapshot ? (
+        <section
+          aria-label="MFA activity in current run"
+          className="space-y-2.5 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              MFA Activity in Current Run
+            </h2>
+            <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+              {correlation.runTreeName}
+              {correlation.runTrackingId ? ` · …${correlation.runTrackingId.slice(-12)}` : ''}
+            </span>
+          </div>
+
+          {correlation.mfaSteps.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              No MFA nodes executed in this journey run.
+            </p>
+          ) : (
+            <ul className="space-y-1.5">
+              {correlation.mfaSteps.map((item) => (
+                <li
+                  key={`${item.stepArrayIndex}-${item.nodeType}`}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-white px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    <FactorBadge factor={item.factor} />
+                    <span className="font-medium text-slate-900 dark:text-slate-100">
+                      {item.displayName}
+                    </span>
+                    <StepStatusPill item={item} />
+                  </div>
+
+                  {onJumpToStep ? (
+                    <button
+                      type="button"
+                      onClick={() => onJumpToStep(item.stepArrayIndex)}
+                      className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 transition-colors hover:border-blue-300 hover:bg-blue-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-blue-300 dark:hover:bg-slate-700"
+                    >
+                      <span>Step #{item.stepNumber}</span>
+                      <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                    </button>
+                  ) : (
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      Step #{item.stepNumber}
+                    </span>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {correlation.missingFactors.length > 0 ? (
+            <div
+              role="alert"
+              className="space-y-1 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200"
+            >
+              {correlation.missingFactors.map((warning) => (
+                <div key={warning.factor} className="flex items-start gap-2">
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+                  <span>
+                    Enrollment mismatch: Journey executed{' '}
+                    <strong>{MFA_FACTOR_LABELS[warning.factor]}</strong> (Step #
+                    {warning.stepNumber}), but this user currently has 0{' '}
+                    {MFA_FACTOR_LABELS[warning.factor]} devices enrolled.
+                  </span>
+                </div>
+              ))}
+            </div>
+          ) : null}
+        </section>
+      ) : null}
+
+      {/* Enrolled MFA Devices Table */}
+      <div className="space-y-2">
+        <div className="flex items-center justify-between">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Enrolled 2FA Devices ({snapshot.devices.length})
+          </h2>
+        </div>
+
+        {snapshot.devices.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
+            No WebAuthn, OATH, Push, or Bound devices are registered for this user.
+          </div>
+        ) : (
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby="mfa-devices-caption"
+            className="overflow-x-auto rounded-xl border border-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-800"
+          >
+            <table className="w-full border-collapse text-left text-xs">
+              <caption id="mfa-devices-caption" className="sr-only">
+                Enrolled multi-factor authentication devices for {snapshot.userName}
+              </caption>
+              <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
+                <tr>
+                  <th scope="col" className="px-3.5 py-2.5">
+                    Device Name
+                  </th>
+                  <th scope="col" className="px-3.5 py-2.5">
+                    Factor
+                  </th>
+                  <th scope="col" className="px-3.5 py-2.5">
+                    Last Used
+                  </th>
+                  <th scope="col" className="px-3.5 py-2.5">
+                    Created
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
+                {orderedDevices.map((device) => {
+                  const stale = isStaleDevice(device.lastUsedAt);
+                  const age = formatRelativeAge(device.lastUsedAt);
+                  const match = correlation.deviceMatches[deviceMatchKey(device)];
+                  const accent = getDeviceRowAccent(match);
+                  return (
+                    <tr key={`${device.factor}-${device.id}`} className={accent.rowClass}>
+                      <th
+                        scope="row"
+                        className={`px-3.5 py-2.5 font-medium text-slate-900 dark:text-slate-100 ${accent.firstCellClass}`}
+                      >
+                        <div>{device.deviceName}</div>
+                        <div className="font-mono text-[10px] font-normal text-slate-500 dark:text-slate-400">
+                          {device.id}
+                        </div>
+                        {match ? (
+                          <div className="mt-1.5 space-y-1 font-normal">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold ${accent.badgeClass}`}
+                              >
+                                {match.action === 'failed' ? (
+                                  <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                ) : match.confidence === 'factor_only' ? (
+                                  <Info className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                ) : (
+                                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                )}
+                                <span>{match.badgeLabel}</span>
+                              </span>
+
+                              {onJumpToStep ? (
+                                <button
+                                  type="button"
+                                  onClick={() => onJumpToStep(match.stepArrayIndex)}
+                                  className="inline-flex items-center gap-0.5 text-[10px] font-semibold text-blue-700 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-blue-300"
+                                >
+                                  <span>Step #{match.stepNumber}</span>
+                                  <ArrowUpRight className="h-2.5 w-2.5" aria-hidden="true" />
+                                </button>
+                              ) : null}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                              {match.detail}
+                            </div>
+                          </div>
+                        ) : null}
+                      </th>
+                      <td className="whitespace-nowrap px-3.5 py-2.5">
+                        <FactorBadge factor={device.factor} />
+                      </td>
+                      <td className="px-3.5 py-2.5 text-slate-700 dark:text-slate-300">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span>{formatIsoDate(device.lastUsedAt)}</span>
+                          {age ? (
+                            <span
+                              className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                stale
+                                  ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200'
+                                  : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                              }`}
+                            >
+                              {age}
+                            </span>
+                          ) : null}
+                        </div>
+                      </td>
+                      <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-600 dark:text-slate-400">
+                        {formatIsoDate(device.createdAt)}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export function UserMfaDrawer({
   open,
   tenantId,
   tenantName,
   isDemo,
   initialUserId,
+  trace = null,
+  onJumpToStep,
   onClose,
   onTenantAsleep,
 }: UserMfaDrawerProps) {
@@ -224,6 +619,11 @@ export function UserMfaDrawer({
     );
   }
 
+  function handleJumpToStepFromDrawer(stepIndex: number) {
+    onJumpToStep?.(stepIndex);
+    dialogRef.current?.close();
+  }
+
   return (
     <dialog
       ref={dialogRef}
@@ -330,161 +730,11 @@ export function UserMfaDrawer({
         ) : null}
 
         {snapshot ? (
-          <div className="space-y-5">
-            {/* IDM Summary Card */}
-            <section
-              aria-label="IDM account summary"
-              className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50"
-            >
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                    {snapshot.userName}
-                  </h2>
-                  <p className="text-xs text-slate-600 dark:text-slate-400">
-                    {snapshot.mail ?? 'No email attribute'} •{' '}
-                    <code className="font-mono">{snapshot.id}</code>
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-                      snapshot.accountStatus?.toLowerCase() === 'active' &&
-                      !snapshot.isLocked &&
-                      !snapshot.isExpired
-                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300'
-                        : 'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/60 dark:text-amber-300'
-                    }`}
-                  >
-                    <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>{snapshot.accountStatus ?? 'Unknown'}</span>
-                  </span>
-
-                  {snapshot.isLocked ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200">
-                      <ShieldAlert className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Locked</span>
-                    </span>
-                  ) : null}
-
-                  {snapshot.isExpired ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-semibold text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-200">
-                      <span>Expired</span>
-                    </span>
-                  ) : null}
-                </div>
-              </div>
-
-              <dl className="mt-3 grid grid-cols-2 gap-3 border-t border-slate-200 pt-3 text-xs sm:grid-cols-3 dark:border-slate-800">
-                <div>
-                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">Lockout Until</dt>
-                  <dd className="font-medium text-slate-800 dark:text-slate-200">
-                    {snapshot.lockoutUntil ? formatIsoDate(snapshot.lockoutUntil) : 'Not locked'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">Account Expiry</dt>
-                  <dd className="font-medium text-slate-800 dark:text-slate-200">
-                    {snapshot.accountExpiresAt
-                      ? formatIsoDate(snapshot.accountExpiresAt)
-                      : 'No expiration'}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">Fetched</dt>
-                  <dd className="font-medium text-slate-800 dark:text-slate-200">
-                    {formatIsoDate(snapshot.fetchedAt)}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            {/* Enrolled MFA Devices Table */}
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Enrolled 2FA Devices ({snapshot.devices.length})
-                </h2>
-              </div>
-
-              {snapshot.devices.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-slate-300 p-5 text-center text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-                  No WebAuthn, OATH, Push, or Bound devices are registered for this user.
-                </div>
-              ) : (
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-labelledby="mfa-devices-caption"
-                  className="overflow-x-auto rounded-xl border border-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-800"
-                >
-                  <table className="w-full border-collapse text-left text-xs">
-                    <caption id="mfa-devices-caption" className="sr-only">
-                      Enrolled multi-factor authentication devices for {snapshot.userName}
-                    </caption>
-                    <thead className="border-b border-slate-200 bg-slate-50 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400">
-                      <tr>
-                        <th scope="col" className="px-3.5 py-2.5">
-                          Device Name
-                        </th>
-                        <th scope="col" className="px-3.5 py-2.5">
-                          Factor
-                        </th>
-                        <th scope="col" className="px-3.5 py-2.5">
-                          Last Used
-                        </th>
-                        <th scope="col" className="px-3.5 py-2.5">
-                          Created
-                        </th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-200 bg-white dark:divide-slate-800 dark:bg-slate-900">
-                      {snapshot.devices.map((device) => {
-                        const stale = isStaleDevice(device.lastUsedAt);
-                        const age = formatRelativeAge(device.lastUsedAt);
-                        return (
-                          <tr key={`${device.factor}-${device.id}`}>
-                            <th
-                              scope="row"
-                              className="px-3.5 py-2.5 font-medium text-slate-900 dark:text-slate-100"
-                            >
-                              <div>{device.deviceName}</div>
-                              <div className="font-mono text-[10px] font-normal text-slate-500 dark:text-slate-400">
-                                {device.id}
-                              </div>
-                            </th>
-                            <td className="whitespace-nowrap px-3.5 py-2.5">
-                              <FactorBadge factor={device.factor} />
-                            </td>
-                            <td className="px-3.5 py-2.5 text-slate-700 dark:text-slate-300">
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <span>{formatIsoDate(device.lastUsedAt)}</span>
-                                {age ? (
-                                  <span
-                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
-                                      stale
-                                        ? 'bg-amber-100 text-amber-900 dark:bg-amber-900/60 dark:text-amber-200'
-                                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {age}
-                                  </span>
-                                ) : null}
-                              </div>
-                            </td>
-                            <td className="whitespace-nowrap px-3.5 py-2.5 text-slate-600 dark:text-slate-400">
-                              {formatIsoDate(device.createdAt)}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
-          </div>
+          <UserMfaSnapshotView
+            snapshot={snapshot}
+            trace={trace}
+            onJumpToStep={onJumpToStep ? handleJumpToStepFromDrawer : undefined}
+          />
         ) : null}
       </div>
     </dialog>

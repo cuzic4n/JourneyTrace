@@ -1798,6 +1798,11 @@ export function WorkbenchClient({
           tenantName={selectedTenant.name}
           isDemo={isDemo}
           initialUserId={drawerUserSeed}
+          trace={trace}
+          onJumpToStep={(stepIndex) => {
+            handleChangeStepIndex(stepIndex);
+            setMfaDrawerOpen(false);
+          }}
           onClose={() => setMfaDrawerOpen(false)}
           onTenantAsleep={(message, httpStatus) => {
             setAsleepError({ message, httpStatus });
