@@ -6,6 +6,15 @@ import type { DbExecutor, SessionUser } from '@/lib/auth/session';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
+/**
+ * Returns `true` when `AUDIT_HASH_TARGETS` enables SHA-256 hashing of target
+ * user identifiers (`true`, `1`, `yes`); defaults to `false` (plaintext targets).
+ */
+export function shouldHashAuditTargets(env: NodeJS.ProcessEnv = process.env): boolean {
+  const flag = env.AUDIT_HASH_TARGETS?.trim().toLowerCase();
+  return flag === 'true' || flag === '1' || flag === 'yes';
+}
+
 export interface RecordAuditLogInput {
   actor: SessionUser;
   tenantId?: string | null;
@@ -16,8 +25,9 @@ export interface RecordAuditLogInput {
 }
 
 /**
- * Inserts an immutable lookup/security audit record into `audit_logs`, hashing any
- * `targetIdentifier` with SHA-256 so plaintext end-user PII is never persisted.
+ * Inserts an immutable lookup/security audit record into `audit_logs`. Stores trimmed
+ * plaintext `targetIdentifier` by default for troubleshooting, or a SHA-256 hex digest
+ * when `AUDIT_HASH_TARGETS=true`.
  */
 export async function recordAuditLog(
   input: RecordAuditLogInput,
@@ -28,7 +38,11 @@ export async function recordAuditLog(
   const safeTenantId = trimmedTenantId && UUID_RE.test(trimmedTenantId) ? trimmedTenantId : null;
 
   const trimmedTarget = input.targetIdentifier?.trim();
-  const targetHash = trimmedTarget ? hashTarget(trimmedTarget) : null;
+  const targetHash = trimmedTarget
+    ? shouldHashAuditTargets()
+      ? hashTarget(trimmedTarget)
+      : trimmedTarget
+    : null;
 
   const trimmedTrackingId = input.trackingId?.trim() || null;
   const trimmedTreeName = input.treeName?.trim() || null;
@@ -67,7 +81,7 @@ export interface ListAuditLogsFilter {
 
 /**
  * Lists immutable audit log entries ordered newest-first without exposing
- * plaintext end-user PII or actor email addresses.
+ * actor email addresses or password hashes.
  */
 export async function listAuditLogs(
   filter: ListAuditLogsFilter = {},

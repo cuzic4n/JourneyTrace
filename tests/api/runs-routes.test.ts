@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createFakeAicDb } from '../helpers/fake-aic-db';
 import { users } from '@/db/schema';
-import { encryptSecret, hashTarget } from '@/lib/crypto/secrets';
+import { encryptSecret } from '@/lib/crypto/secrets';
 import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 
@@ -80,9 +80,11 @@ async function seedTenant() {
 
 describe('Run search & trace API routes', () => {
   const originalKey = process.env.TENANT_ENCRYPTION_KEY;
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
   const originalFetch = globalThis.fetch;
 
   beforeEach(async () => {
+    delete process.env.AUDIT_HASH_TARGETS;
     process.env.TENANT_ENCRYPTION_KEY =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     clearAccessTokenCache();
@@ -100,6 +102,11 @@ describe('Run search & trace API routes', () => {
       delete process.env.TENANT_ENCRYPTION_KEY;
     } else {
       process.env.TENANT_ENCRYPTION_KEY = originalKey;
+    }
+    if (originalAuditHashTargets === undefined) {
+      delete process.env.AUDIT_HASH_TARGETS;
+    } else {
+      process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
     }
     vi.restoreAllMocks();
   });
@@ -213,9 +220,8 @@ describe('Run search & trace API routes', () => {
     expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
       action: 'runs.search',
       tenant_id: TENANT_ID,
-      target_hash: hashTarget('Alice@Example.com'),
+      target_hash: 'Alice@Example.com',
     });
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs[0]).toLowerCase()).not.toContain('alice');
 
     // Sleeping tenant -> 503 TENANT_ASLEEP
     globalThis.fetch = vi
@@ -423,7 +429,7 @@ describe('Run search & trace API routes', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('hashes mistyped email or whitespace queries in trackingId searches instead of storing plaintext trackingId', async () => {
+  it('routes mistyped email or whitespace queries in trackingId searches into target_hash instead of tracking_id', async () => {
     await loginAs('tier2_support', 'tier2@example.com');
     globalThis.fetch = vi.fn().mockImplementation(async () =>
       new Response(JSON.stringify({ result: [] }), { status: 200 }),
@@ -463,19 +469,18 @@ describe('Run search & trace API routes', () => {
     expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
       action: 'runs.search',
       tracking_id: null,
-      target_hash: hashTarget('alice@example.com'),
+      target_hash: 'alice@example.com',
     });
     expect(fakeDbBundle.state.auditLogs[1]).toMatchObject({
       action: 'runs.search',
       tracking_id: null,
-      target_hash: hashTarget('Alice Smith'),
+      target_hash: 'Alice Smith',
     });
     expect(fakeDbBundle.state.auditLogs[2]).toMatchObject({
       action: 'runs.search',
       tracking_id: 'trk-valid-001',
       target_hash: null,
     });
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('alice');
   });
 
   it('allows blank query recent-runs search and logs non-PII null targetHash/trackingId', async () => {

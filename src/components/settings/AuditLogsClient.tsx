@@ -4,6 +4,8 @@ import { useState, type FormEvent } from 'react';
 import { AlertCircle, Check, Copy, Filter, RefreshCw, RotateCcw, ShieldCheck } from 'lucide-react';
 import type { AuditLogEntry } from '@/lib/audit';
 
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
+
 export interface SerializedAuditLog extends Omit<AuditLogEntry, 'createdAt'> {
   createdAt: string;
 }
@@ -66,11 +68,14 @@ function formatActionStyle(action: string): string {
 export function AuditLogsClient({
   initialLogs,
   tenants,
+  hashTargetsEnabled = false,
 }: {
   initialLogs: SerializedAuditLog[];
   tenants: TenantOption[];
+  hashTargetsEnabled?: boolean;
 }) {
   const [logs, setLogs] = useState<SerializedAuditLog[]>(initialLogs);
+  const [hashMode, setHashMode] = useState(hashTargetsEnabled);
   const [actionFilter, setActionFilter] = useState('');
   const [roleFilter, setRoleFilter] = useState('');
   const [tenantFilter, setTenantFilter] = useState('');
@@ -98,6 +103,7 @@ export function AuditLogsClient({
       const res = await fetch(url);
       const data = (await res.json().catch(() => ({}))) as {
         logs?: SerializedAuditLog[];
+        hashTargetsEnabled?: boolean;
         error?: string;
       };
 
@@ -107,6 +113,9 @@ export function AuditLogsClient({
       }
 
       setLogs(data.logs);
+      if (typeof data.hashTargetsEnabled === 'boolean') {
+        setHashMode(data.hashTargetsEnabled);
+      }
     } catch {
       setError('Network error while loading audit logs.');
     } finally {
@@ -146,15 +155,28 @@ export function AuditLogsClient({
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-950 dark:border-emerald-900/70 dark:bg-emerald-950/30 dark:text-emerald-200">
-        <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-        <p>
-          <strong>Zero-PII Audit Trail:</strong> Target usernames, emails, and user IDs are
-          normalized and hashed with SHA-256 (<code className="font-mono text-xs">targetHash</code>)
-          before insertion. Plaintext customer PII is never recorded in{' '}
-          <code className="font-mono text-xs">audit_logs</code>.
-        </p>
-      </div>
+      {hashMode ? (
+        <div className="flex items-start gap-3 rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-sm text-emerald-950 dark:border-emerald-900/70 dark:bg-emerald-950/30 dark:text-emerald-200">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
+          <p>
+            <strong>Zero-PII Audit Trail (AUDIT_HASH_TARGETS=true):</strong> Target usernames,
+            emails, and user IDs are normalized and hashed with SHA-256 (
+            <code className="font-mono text-xs">targetHash</code>) before insertion. Plaintext
+            customer PII is not recorded in{' '}
+            <code className="font-mono text-xs">audit_logs</code>.
+          </p>
+        </div>
+      ) : (
+        <div className="flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/70 p-4 text-sm text-blue-950 dark:border-blue-900/70 dark:bg-blue-950/30 dark:text-blue-200">
+          <ShieldCheck className="mt-0.5 h-5 w-5 shrink-0 text-blue-700 dark:text-blue-400" aria-hidden="true" />
+          <p>
+            <strong>Audit Trail (Plaintext Targets):</strong> Target usernames, emails, and user
+            IDs are recorded directly in <code className="font-mono text-xs">audit_logs</code> for
+            troubleshooting. Set <code className="font-mono text-xs">AUDIT_HASH_TARGETS=true</code>{' '}
+            in your environment if you prefer SHA-256 hashed targets.
+          </p>
+        </div>
+      )}
 
       <section
         aria-labelledby="audit-filters-heading"
@@ -342,7 +364,7 @@ export function AuditLogsClient({
                   scope="col"
                   className="border-b border-slate-200 px-4 py-2.5 font-semibold dark:border-slate-800"
                 >
-                  Target Hash (SHA-256)
+                  {hashMode ? 'Target (SHA-256)' : 'Target'}
                 </th>
                 <th
                   scope="col"
@@ -408,23 +430,54 @@ export function AuditLogsClient({
                     </td>
                     <td className="whitespace-nowrap border-b border-slate-100 px-4 py-3 dark:border-slate-800">
                       {entry.targetHash ? (
-                        <div className="inline-flex items-center gap-1.5">
-                          <code className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300">
-                            {entry.targetHash.slice(0, 16)}…
-                          </code>
-                          <button
-                            type="button"
-                            onClick={() => void handleCopyHash(entry.id, entry.targetHash!)}
-                            aria-label={`Copy full SHA-256 hash ${entry.targetHash.slice(0, 8)} for ${entry.action}`}
-                            className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
-                          >
-                            {copiedId === entry.id ? (
-                              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
-                            ) : (
-                              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                            )}
-                          </button>
-                        </div>
+                        SHA256_HEX_RE.test(entry.targetHash) ? (
+                          <div className="inline-flex items-center gap-1.5">
+                            {!hashMode ? (
+                              <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-600 dark:bg-slate-800 dark:text-slate-400">
+                                SHA-256
+                              </span>
+                            ) : null}
+                            <code
+                              title={entry.targetHash}
+                              className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                            >
+                              {entry.targetHash.slice(0, 16)}…
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyHash(entry.id, entry.targetHash!)}
+                              aria-label={`Copy full SHA-256 hash ${entry.targetHash.slice(0, 8)} for ${entry.action}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            >
+                              {copiedId === entry.id ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1.5">
+                            <code
+                              title={entry.targetHash}
+                              className="max-w-[260px] truncate rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs text-slate-800 dark:bg-slate-800 dark:text-slate-200"
+                            >
+                              {entry.targetHash}
+                            </code>
+                            <button
+                              type="button"
+                              onClick={() => void handleCopyHash(entry.id, entry.targetHash!)}
+                              aria-label={`Copy target ${entry.targetHash} for ${entry.action}`}
+                              className="inline-flex h-7 w-7 items-center justify-center rounded border border-slate-200 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                            >
+                              {copiedId === entry.id ? (
+                                <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                              )}
+                            </button>
+                          </div>
+                        )
                       ) : (
                         <span className="text-xs text-slate-400 dark:text-slate-500">—</span>
                       )}

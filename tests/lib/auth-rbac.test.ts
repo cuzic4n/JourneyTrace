@@ -34,7 +34,7 @@ import {
   requireRole,
   requireSession,
 } from '@/lib/auth/rbac';
-import { recordAuditLog } from '@/lib/audit';
+import { recordAuditLog, shouldHashAuditTargets } from '@/lib/audit';
 import { users } from '@/db/schema';
 
 describe('password hashing', () => {
@@ -228,11 +228,24 @@ describe('RBAC helpers', () => {
 });
 
 describe('recordAuditLog', () => {
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
+
   beforeEach(() => {
+    delete process.env.AUDIT_HASH_TARGETS;
     fakeDbBundle = createFakeAuthDb();
   });
 
-  it('hashes targetIdentifier via SHA-256 and never stores plaintext PII', async () => {
+  afterEach(() => {
+    if (originalAuditHashTargets === undefined) {
+      delete process.env.AUDIT_HASH_TARGETS;
+    } else {
+      process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
+    }
+  });
+
+  it('stores trimmed plaintext targetIdentifier by default and hashes only when AUDIT_HASH_TARGETS=true', async () => {
+    expect(shouldHashAuditTargets()).toBe(false);
+
     const [user] = await fakeDbBundle.db
       .insert(users)
       .values({
@@ -262,9 +275,26 @@ describe('recordAuditLog', () => {
     expect(entry.actor_user_id).toBe(user.id);
     expect(entry.actor_role).toBe('iam_engineer');
     expect(entry.tenant_id).toBe('11111111-1111-4111-8111-111111111111');
-    expect(entry.target_hash).toBe(hashTarget('alice.user@example.com'));
-    expect(JSON.stringify(entry)).not.toContain('Alice.User@Example.com');
-    expect(JSON.stringify(entry)).not.toContain('alice.user@example.com');
+    expect(entry.target_hash).toBe('Alice.User@Example.com');
+
+    process.env.AUDIT_HASH_TARGETS = 'true';
+    expect(shouldHashAuditTargets()).toBe(true);
+
+    await recordAuditLog({
+      actor: {
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+      },
+      tenantId: '11111111-1111-4111-8111-111111111111',
+      action: 'runs.search',
+      targetIdentifier: '  Alice.User@Example.com ',
+    });
+
+    const hashedEntry = fakeDbBundle.state.auditLogs[1];
+    expect(hashedEntry.target_hash).toBe(hashTarget('alice.user@example.com'));
+    expect(JSON.stringify(hashedEntry)).not.toContain('Alice.User@Example.com');
   });
 
   it('converts non-UUID synthetic tenantIds such as demo-sandbox to null safely', async () => {
@@ -291,6 +321,6 @@ describe('recordAuditLog', () => {
     });
 
     expect(fakeDbBundle.state.auditLogs[0]?.tenant_id).toBeNull();
-    expect(fakeDbBundle.state.auditLogs[0]?.target_hash).toBe(hashTarget('bob'));
+    expect(fakeDbBundle.state.auditLogs[0]?.target_hash).toBe('bob');
   });
 });

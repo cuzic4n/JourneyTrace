@@ -7,7 +7,7 @@ import {
   SettingsAccessRestricted,
   SettingsShell,
 } from '@/components/settings/SettingsShell';
-import { listAuditLogs } from '@/lib/audit';
+import { listAuditLogs, shouldHashAuditTargets } from '@/lib/audit';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { getCurrentSessionUser } from '@/lib/auth/session';
 import { listTenantsSafe } from '@/lib/tenants/repository';
@@ -28,6 +28,7 @@ export default async function AuditLogsPage() {
   }
 
   const [logs, tenants] = await Promise.all([listAuditLogs({ limit: 100 }), listTenantsSafe()]);
+  const hashTargetsEnabled = shouldHashAuditTargets();
 
   const serializedLogs: SerializedAuditLog[] = logs.map((entry) => ({
     ...entry,
@@ -41,9 +42,13 @@ export default async function AuditLogsPage() {
       user={user}
       activeTab="audit"
       title="Security & Lookup Audit Logs"
-      description="Immutable record of authentication, tenant administration, journey syncs, user lookups, and AI debugging actions without storing plaintext customer PII."
+      description="Immutable record of authentication, tenant administration, journey syncs, user lookups, and AI debugging actions."
     >
-      <AuditLogsClient initialLogs={serializedLogs} tenants={tenantOptions} />
+      <AuditLogsClient
+        initialLogs={serializedLogs}
+        tenants={tenantOptions}
+        hashTargetsEnabled={hashTargetsEnabled}
+      />
     </SettingsShell>
   );
 }

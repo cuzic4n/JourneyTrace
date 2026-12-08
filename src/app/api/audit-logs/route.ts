@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { listAuditLogs } from '@/lib/audit';
+import { listAuditLogs, shouldHashAuditTargets } from '@/lib/audit';
 import { handleRouteError, requireRole } from '@/lib/auth/rbac';
 
 export const dynamic = 'force-dynamic';
@@ -28,7 +28,10 @@ export async function GET(request?: Request) {
     }
 
     const logs = await listAuditLogs(filter);
-    return NextResponse.json({ logs }, { status: 200 });
+    return NextResponse.json(
+      { logs, hashTargetsEnabled: shouldHashAuditTargets() },
+      { status: 200 },
+    );
   } catch (err) {
     return handleRouteError(err);
   }

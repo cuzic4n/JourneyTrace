@@ -4,7 +4,7 @@ import { MockLanguageModelV3 } from 'ai/test';
 import { exportJWK, generateKeyPair } from 'jose';
 import { users } from '@/db/schema';
 import { createSession, SESSION_COOKIE_NAME } from '@/lib/auth/session';
-import { encryptSecret, hashTarget } from '@/lib/crypto/secrets';
+import { encryptSecret } from '@/lib/crypto/secrets';
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import { createFakeAicDb } from '../helpers/fake-aic-db';
@@ -95,9 +95,11 @@ describe('POST /api/ai/debug', () => {
   const originalOpenAiKey = process.env.OPENAI_API_KEY;
   const originalAnthropicKey = process.env.ANTHROPIC_API_KEY;
   const originalProvider = process.env.AI_PROVIDER;
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
   const originalFetch = globalThis.fetch;
 
   beforeEach(async () => {
+    delete process.env.AUDIT_HASH_TARGETS;
     process.env.TENANT_ENCRYPTION_KEY =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     clearAccessTokenCache();
@@ -121,6 +123,8 @@ describe('POST /api/ai/debug', () => {
     else process.env.ANTHROPIC_API_KEY = originalAnthropicKey;
     if (originalProvider === undefined) delete process.env.AI_PROVIDER;
     else process.env.AI_PROVIDER = originalProvider;
+    if (originalAuditHashTargets === undefined) delete process.env.AUDIT_HASH_TARGETS;
+    else process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
     vi.restoreAllMocks();
   });
 
@@ -282,9 +286,8 @@ describe('POST /api/ai/debug', () => {
       actor_role: 'tier2_support',
       tracking_id: 'trk-demo-script-fail-001',
       tree_name: 'ComplexLoginJourney',
-      target_hash: hashTarget('alice'),
+      target_hash: 'alice',
     });
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs[0]).toLowerCase()).not.toContain('alice');
   });
 
   it('exposes get_node_script_source and executes multi-step tool call for iam_engineer', async () => {
@@ -571,19 +574,17 @@ describe('POST /api/ai/debug', () => {
 
     const mfaAudit = fakeDbBundle.state.auditLogs.find((r) => r.action === 'ai.tool.user_snapshot');
     expect(mfaAudit).toMatchObject({
-      target_hash: hashTarget('bob@example.com'),
+      target_hash: 'bob@example.com',
       tracking_id: 'trk-demo-script-fail-001',
       tree_name: 'ComplexLoginJourney',
     });
 
     const runsAudit = fakeDbBundle.state.auditLogs.find((r) => r.action === 'ai.tool.runs_search');
     expect(runsAudit).toMatchObject({
-      target_hash: hashTarget('bob'),
+      target_hash: 'bob',
       tracking_id: 'trk-demo-script-fail-001',
       tree_name: 'ComplexLoginJourney',
     });
-
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('bob');
   });
 
   it('forwards explicit curated model selection to resolveAiModel and rejects unallowlisted models with 400', async () => {

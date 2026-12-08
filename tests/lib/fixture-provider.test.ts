@@ -1,7 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createFakeTenantsDb } from '../helpers/fake-tenants-db';
 import { users } from '@/db/schema';
-import { hashTarget } from '@/lib/crypto/secrets';
 import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/logs/correlator';
 import { HttpRequestError } from '@/lib/auth/rbac';
@@ -59,9 +58,11 @@ async function loginAs(role: 'iam_engineer' | 'tier2_support', email: string) {
 }
 
 describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)', () => {
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
   const originalFetch = globalThis.fetch;
 
   beforeEach(() => {
+    delete process.env.AUDIT_HASH_TARGETS;
     fakeDbBundle = createFakeTenantsDb();
     mockCookieStore.get.mockReset();
     mockCookieStore.get.mockReturnValue(undefined);
@@ -70,6 +71,11 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
   afterEach(() => {
     vi.useRealTimers();
     globalThis.fetch = originalFetch;
+    if (originalAuditHashTargets === undefined) {
+      delete process.env.AUDIT_HASH_TARGETS;
+    } else {
+      process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
+    }
     vi.restoreAllMocks();
   });
 
@@ -351,7 +357,7 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     expect(searchBody.runs).toHaveLength(3);
     expect(
       fakeDbBundle.state.auditLogs.some(
-        (a) => a.action === 'runs.search' && a.target_hash === hashTarget('alice'),
+        (a) => a.action === 'runs.search' && a.target_hash === 'alice',
       ),
     ).toBe(true);
 
@@ -421,7 +427,7 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     expect(snapBody.snapshot.id).toBe('usr-alice-001');
     expect(
       fakeDbBundle.state.auditLogs.some(
-        (a) => a.action === 'user.snapshot' && a.target_hash === hashTarget('alice'),
+        (a) => a.action === 'user.snapshot' && a.target_hash === 'alice',
       ),
     ).toBe(true);
 
@@ -529,8 +535,10 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     expect(createReservedByNameRes.status).toBe(403);
     expect(await createReservedByNameRes.json()).toMatchObject({ code: 'DEMO_TENANT_READ_ONLY' });
 
-    // Confirm zero plaintext PII in audit logs
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('alice');
+    // Confirm actor email addresses are never written into audit_logs
+    const serializedAudit = JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase();
+    expect(serializedAudit).not.toContain('tier2@example.com');
+    expect(serializedAudit).not.toContain('eng@example.com');
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });

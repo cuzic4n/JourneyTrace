@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { drizzle } from 'drizzle-orm/node-postgres';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as schema from '@/db/schema';
 import type { Database } from '@/db';
 import type { UserRole } from '@/db/schema';
@@ -355,10 +355,21 @@ import { recordAuditLog } from '@/lib/audit';
 import { GET as auditLogsGet } from '@/app/api/audit-logs/route';
 
 describe('GET /api/audit-logs', () => {
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
+
   beforeEach(() => {
+    delete process.env.AUDIT_HASH_TARGETS;
     fakeDbBundle = createFakeAuditDb();
     mockCookieStore.get.mockReset();
     mockCookieStore.get.mockReturnValue(undefined);
+  });
+
+  afterEach(() => {
+    if (originalAuditHashTargets === undefined) {
+      delete process.env.AUDIT_HASH_TARGETS;
+    } else {
+      process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
+    }
   });
 
   it('returns 401 when unauthenticated', async () => {
@@ -386,7 +397,7 @@ describe('GET /api/audit-logs', () => {
     expect(res.status).toBe(403);
   });
 
-  it('returns non-PII audit_logs rows ordered newest-first for iam_engineer', async () => {
+  it('returns audit_logs rows with plaintext target identifiers by default ordered newest-first for iam_engineer', async () => {
     const [admin] = await fakeDbBundle.db
       .insert(schema.users)
       .values({
@@ -459,7 +470,11 @@ describe('GET /api/audit-logs', () => {
     const res = await auditLogsGet(new Request('http://localhost/api/audit-logs'));
     expect(res.status).toBe(200);
 
-    const body = (await res.json()) as { logs: Array<Record<string, unknown>> };
+    const body = (await res.json()) as {
+      logs: Array<Record<string, unknown>>;
+      hashTargetsEnabled?: boolean;
+    };
+    expect(body.hashTargetsEnabled).toBe(false);
     expect(body.logs).toHaveLength(2);
 
     // Newest first
@@ -468,7 +483,7 @@ describe('GET /api/audit-logs', () => {
       actorRole: 'iam_engineer',
       tenantId: null,
       action: 'ai.debug',
-      targetHash: hashTarget('bob.customer@example.com'),
+      targetHash: 'bob.customer@example.com',
       trackingId: 'trk-2002',
       treeName: 'RegistrationJourney',
       createdAt: '2026-12-08T02:00:00.000Z',
@@ -480,18 +495,51 @@ describe('GET /api/audit-logs', () => {
       tenantId: tenant.id,
       tenantName: 'Dev Sandbox',
       action: 'runs.search',
-      targetHash: hashTarget('alice.customer@example.com'),
+      targetHash: 'alice.customer@example.com',
       trackingId: 'trk-1001',
       treeName: 'ComplexLoginJourney',
       createdAt: '2026-12-08T01:00:00.000Z',
     });
 
     const serialized = JSON.stringify(body).toLowerCase();
-    expect(serialized).not.toContain('alice');
-    expect(serialized).not.toContain('bob');
     expect(serialized).not.toContain('support@example.com');
     expect(serialized).not.toContain('admin@example.com');
     expect(serialized).not.toContain('scrypt:');
+  });
+
+  it('hashes targets via SHA-256 and sets hashTargetsEnabled=true when AUDIT_HASH_TARGETS=true', async () => {
+    process.env.AUDIT_HASH_TARGETS = 'true';
+
+    const [admin] = await fakeDbBundle.db
+      .insert(schema.users)
+      .values({
+        email: 'admin@example.com',
+        name: 'Lead Engineer',
+        passwordHash: 'scrypt:secret:hash',
+        role: 'iam_engineer',
+      })
+      .returning();
+
+    await recordAuditLog({
+      actor: { id: admin.id, email: admin.email, name: admin.name, role: admin.role },
+      action: 'runs.search',
+      targetIdentifier: 'Alice.Hashed@Example.com',
+    });
+
+    const { token } = await createSession(admin.id);
+    mockCookieStore.get.mockImplementation((name) =>
+      name === SESSION_COOKIE_NAME ? { value: token } : undefined,
+    );
+
+    const res = await auditLogsGet(new Request('http://localhost/api/audit-logs'));
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      logs: Array<Record<string, unknown>>;
+      hashTargetsEnabled?: boolean;
+    };
+    expect(body.hashTargetsEnabled).toBe(true);
+    expect(body.logs[0].targetHash).toBe(hashTarget('alice.hashed@example.com'));
+    expect(JSON.stringify(body).toLowerCase()).not.toContain('alice.hashed');
   });
 
   it('filters by action, actorRole, tenantId, and limit, and rejects invalid tenantId', async () => {

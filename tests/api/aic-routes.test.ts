@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportJWK, generateKeyPair } from 'jose';
 import { createFakeAicDb } from '../helpers/fake-aic-db';
 import { users } from '@/db/schema';
-import { encryptSecret, hashTarget } from '@/lib/crypto/secrets';
+import { encryptSecret } from '@/lib/crypto/secrets';
 import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 
@@ -81,9 +81,11 @@ async function seedTenant() {
 
 describe('AIC journey & user snapshot API routes', () => {
   const originalKey = process.env.TENANT_ENCRYPTION_KEY;
+  const originalAuditHashTargets = process.env.AUDIT_HASH_TARGETS;
   const originalFetch = globalThis.fetch;
 
   beforeEach(async () => {
+    delete process.env.AUDIT_HASH_TARGETS;
     process.env.TENANT_ENCRYPTION_KEY =
       '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
     clearAccessTokenCache();
@@ -101,6 +103,11 @@ describe('AIC journey & user snapshot API routes', () => {
       delete process.env.TENANT_ENCRYPTION_KEY;
     } else {
       process.env.TENANT_ENCRYPTION_KEY = originalKey;
+    }
+    if (originalAuditHashTargets === undefined) {
+      delete process.env.AUDIT_HASH_TARGETS;
+    } else {
+      process.env.AUDIT_HASH_TARGETS = originalAuditHashTargets;
     }
     vi.restoreAllMocks();
   });
@@ -360,8 +367,7 @@ describe('AIC journey & user snapshot API routes', () => {
 
     expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
     expect(fakeDbBundle.state.auditLogs[0].action).toBe('user.snapshot');
-    expect(fakeDbBundle.state.auditLogs[0].target_hash).toBe(hashTarget('Alice.User'));
-    expect(JSON.stringify(fakeDbBundle.state.auditLogs[0])).not.toContain('Alice.User');
+    expect(fakeDbBundle.state.auditLogs[0].target_hash).toBe('Alice.User');
 
     // Sleeping tenant during snapshot -> 503 TENANT_ASLEEP
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
