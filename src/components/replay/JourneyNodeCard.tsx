@@ -20,6 +20,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { JourneyFlowNode, NodeVisualState } from '@/lib/graph/builder';
+import { formatOutcomeLabel } from '@/lib/graph/layout';
 
 export const InnerTreeNavigationContext = createContext<((treeName: string) => void) | null>(null);
 
@@ -239,7 +240,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
               }`}
               title={`Outcome: ${data.lastOutcome}`}
             >
-              {data.lastOutcome}
+              {formatOutcomeLabel(data.lastOutcome)}
             </span>
           ) : null}
         </div>

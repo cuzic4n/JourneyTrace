@@ -6,6 +6,7 @@ import {
   computeEdgeAvoidanceOffset,
   computeReadableNodePositions,
   estimateNodeDimensions,
+  formatOutcomeLabel,
 } from '@/lib/graph/layout';
 
 function applyPositions(nodes: JourneyFlowNode[]): JourneyFlowNode[] {
@@ -132,5 +133,15 @@ describe('graph layout and obstacle-aware edge routing', () => {
       spaced,
     );
     expect(dsToFailOffset).not.toBe(0);
+  });
+
+  it('strips leading PageNode child UUID prefixes from outcome labels while preserving normal outcomes', () => {
+    expect(formatOutcomeLabel('9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140-outcome')).toBe('outcome');
+    expect(formatOutcomeLabel('9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140:TRUE')).toBe('TRUE');
+    expect(formatOutcomeLabel('9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140-')).toBe(
+      '9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140-',
+    );
+    expect(formatOutcomeLabel('TRUE')).toBe('TRUE');
+    expect(formatOutcomeLabel('low_risk')).toBe('low_risk');
   });
 });

@@ -644,4 +644,176 @@ describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
     expect(byTracking.get('trk-app-1')?.treeName).toBe('Unknown');
     expect(byTracking.get('trk-app-2')?.status).toBe('failure');
   });
+
+  it('merges overlapping trackingIds[] from IncrementLoginCountNode into one successful run and strips embedded idm-provisioning module auths', () => {
+    const tx = 'tx-login-single';
+    const authEvents: RawAicLogEvent[] = [
+      {
+        timestamp: '2026-12-08T17:02:14.702Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e1',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'u1',
+                displayName: 'Platform Username',
+                nodeType: 'ValidatedUsernameNode',
+                nodeOutcome: 'outcome',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:14.703Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e2',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'p1',
+                displayName: 'Platform Password',
+                nodeType: 'ValidatedPasswordNode',
+                nodeOutcome: 'outcome',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:14.704Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e3',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'page1',
+                displayName: 'Page Node',
+                nodeType: 'PageNode',
+                nodeOutcome: '9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140-outcome',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:14.813Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e4',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'ds1',
+                displayName: 'Identity Store Decision',
+                nodeType: 'IdentityStoreDecisionNode',
+                nodeOutcome: 'TRUE',
+              },
+            },
+          ],
+        },
+      },
+      // Internal Application module auth triggered by IncrementLoginCountNode
+      {
+        timestamp: '2026-12-08T17:02:14.901Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e4b',
+          eventName: 'AM-LOGIN-MODULE-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-idm-prov', 'trk-main'],
+          principal: ['idm-provisioning'],
+          result: 'SUCCESSFUL',
+          entries: [{ moduleId: 'Application' }],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:14.906Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e4c',
+          eventName: 'AM-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-idm-prov', 'trk-main'],
+          principal: ['idm-provisioning'],
+          result: 'SUCCESSFUL',
+          entries: [{ moduleId: 'Application' }],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:15.334Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e5',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-idm-prov', 'trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'inc1',
+                displayName: 'Increment Login Count',
+                nodeType: 'IncrementLoginCountNode',
+                nodeOutcome: 'outcome',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-08T17:02:15.370Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'e6',
+          eventName: 'AM-TREE-LOGIN-COMPLETED',
+          transactionId: tx,
+          trackingIds: ['trk-idm-prov', 'trk-main'],
+          principal: ['cuzic4n@gmail.com'],
+          result: 'SUCCESSFUL',
+          entries: [{ info: { treeName: 'Login' } }],
+        },
+      },
+    ];
+
+    const runs = summarizeRunsFromAuthEvents(authEvents);
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      trackingId: 'trk-main',
+      treeName: 'Login',
+      principal: 'cuzic4n@gmail.com',
+      status: 'success',
+      lastNodeDisplayName: 'Success',
+    });
+
+    const trace = reconstructRunTrace(authEvents, [], { trackingId: 'trk-main' });
+    expect(trace.run.principal).toBe('cuzic4n@gmail.com');
+    expect(trace.run.status).toBe('success');
+    expect(trace.steps).toHaveLength(6);
+    expect(trace.steps.some((s) => s.nodeType === 'Application')).toBe(false);
+  });
 });

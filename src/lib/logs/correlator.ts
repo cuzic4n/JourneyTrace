@@ -321,21 +321,35 @@ function deriveRunStatus(sortedEvents: NormalizedAuthEvent[]): JourneyRunStatus 
   return 'abandoned';
 }
 
+function isEmbeddedModuleAuth(ev: NormalizedAuthEvent): boolean {
+  return (
+    ev.treeName === 'Unknown' &&
+    (ev.eventName === 'AM-LOGIN-MODULE-COMPLETED' || ev.eventName === 'AM-LOGIN-COMPLETED')
+  );
+}
+
 function buildStepsAndSummary(
   trackingId: string,
   sortedEvents: NormalizedAuthEvent[],
 ): { run: JourneyRunSummary; steps: JourneyTraceStep[]; stepIsCompleted: boolean[] } {
-  const startEvent = sortedEvents[0];
-  const endEvent = sortedEvents[sortedEvents.length - 1];
+  const treeName =
+    sortedEvents.find((ev) => ev.treeName && ev.treeName !== 'Unknown')?.treeName ?? 'Unknown';
+  const filtered =
+    treeName !== 'Unknown' ? sortedEvents.filter((ev) => !isEmbeddedModuleAuth(ev)) : sortedEvents;
+  const effectiveEvents = filtered.length > 0 ? filtered : sortedEvents;
+
+  const startEvent = effectiveEvents[0];
+  const endEvent = effectiveEvents[effectiveEvents.length - 1];
   const startTime = startEvent?.timestamp ?? '';
   const endTime = endEvent?.timestamp ?? '';
   const durationMs =
     startEvent && endEvent ? Math.max(0, endEvent.timestampMs - startEvent.timestampMs) : 0;
 
-  const treeName =
-    sortedEvents.find((ev) => ev.treeName && ev.treeName !== 'Unknown')?.treeName ?? 'Unknown';
-  const principal = sortedEvents.find((ev) => ev.principal !== null)?.principal ?? null;
-  const status = deriveRunStatus(sortedEvents);
+  const principal =
+    effectiveEvents.find((ev) => ev.principal !== null)?.principal ??
+    sortedEvents.find((ev) => ev.principal !== null)?.principal ??
+    null;
+  const status = deriveRunStatus(effectiveEvents);
 
   const txSeen = new Set<string>();
   const transactionIds: string[] = [];
@@ -351,7 +365,7 @@ function buildStepsAndSummary(
   const stepIsCompleted: boolean[] = [];
   let prevStepMs: number | null = null;
 
-  for (const ev of sortedEvents) {
+  for (const ev of effectiveEvents) {
     if (!ev.includeAsStep) {
       continue;
     }
@@ -410,26 +424,95 @@ function buildStepsAndSummary(
 }
 
 /**
- * Groups `am-authentication` events by primary `trackingIds[0]` into ordered
- * `JourneyRunSummary` items sorted newest-first.
+ * Groups `am-authentication` events by overlapping `trackingIds[]` into ordered
+ * `JourneyRunSummary` items sorted newest-first. Using connected components prevents
+ * mid-journey nodes (e.g., `IncrementLoginCountNode` prepending an `idm-provisioning`
+ * trackingId) from splitting a single authentication run into an extra Abandoned entry.
  */
 export function summarizeRunsFromAuthEvents(authEvents: RawAicLogEvent[]): JourneyRunSummary[] {
-  const byTrackingId = new Map<string, NormalizedAuthEvent[]>();
-
+  const normalizedEvents: NormalizedAuthEvent[] = [];
   authEvents.forEach((raw, idx) => {
     const normalized = normalizeAuthEvent(raw, idx);
-    if (!normalized) {
-      return;
+    if (normalized) {
+      normalizedEvents.push(normalized);
     }
-    const bucket = byTrackingId.get(normalized.primaryTrackingId) ?? [];
-    bucket.push(normalized);
-    byTrackingId.set(normalized.primaryTrackingId, bucket);
   });
 
+  const n = normalizedEvents.length;
+  if (n === 0) {
+    return [];
+  }
+
+  const parent = Array.from({ length: n }, (_, i) => i);
+
+  function find(x: number): number {
+    while (parent[x] !== x) {
+      parent[x] = parent[parent[x]];
+      x = parent[x];
+    }
+    return x;
+  }
+
+  function union(a: number, b: number): void {
+    const rA = find(a);
+    const rB = find(b);
+    if (rA !== rB) {
+      parent[rB] = rA;
+    }
+  }
+
+  const firstIndexByTrackingId = new Map<string, number>();
+  for (let i = 0; i < n; i++) {
+    for (const tid of normalizedEvents[i].trackingIds) {
+      const existing = firstIndexByTrackingId.get(tid);
+      if (existing === undefined) {
+        firstIndexByTrackingId.set(tid, i);
+      } else {
+        union(existing, i);
+      }
+    }
+  }
+
+  const components = new Map<number, NormalizedAuthEvent[]>();
+  for (let i = 0; i < n; i++) {
+    const root = find(i);
+    const bucket = components.get(root) ?? [];
+    bucket.push(normalizedEvents[i]);
+    components.set(root, bucket);
+  }
+
   const summaries: JourneyRunSummary[] = [];
-  for (const [trackingId, events] of byTrackingId.entries()) {
+  for (const events of components.values()) {
     const sorted = dedupeAndSortAuthEvents(events);
-    const { run } = buildStepsAndSummary(trackingId, sorted);
+    const tidCounts = new Map<string, number>();
+    const tidFirstOrder = new Map<string, number>();
+    let order = 0;
+    for (const ev of sorted) {
+      for (const tid of ev.trackingIds) {
+        tidCounts.set(tid, (tidCounts.get(tid) ?? 0) + 1);
+        if (!tidFirstOrder.has(tid)) {
+          tidFirstOrder.set(tid, order++);
+        }
+      }
+    }
+
+    let canonicalTrackingId = sorted[0].primaryTrackingId;
+    let bestCount = -1;
+    let bestOrder = Number.POSITIVE_INFINITY;
+    for (const [tid, count] of tidCounts.entries()) {
+      const firstOrd = tidFirstOrder.get(tid) ?? Number.POSITIVE_INFINITY;
+      if (
+        count > bestCount ||
+        (count === bestCount && firstOrd < bestOrder) ||
+        (count === bestCount && firstOrd === bestOrder && tid < canonicalTrackingId)
+      ) {
+        canonicalTrackingId = tid;
+        bestCount = count;
+        bestOrder = firstOrd;
+      }
+    }
+
+    const { run } = buildStepsAndSummary(canonicalTrackingId, sorted);
     summaries.push(run);
   }
 

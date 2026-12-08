@@ -1,12 +1,14 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Copy,
   Loader2,
   Trash2,
   XCircle,
@@ -23,6 +25,7 @@ interface ActivityStatusBarProps {
   tenantFqdn?: string;
   isDemo: boolean;
   onClear?: () => void;
+  onCopyDebugSnapshot?: () => Promise<boolean> | boolean;
 }
 
 function StatusIcon({
@@ -64,12 +67,67 @@ export function ActivityStatusBar({
   tenantFqdn,
   isDemo,
   onClear,
+  onCopyDebugSnapshot,
 }: ActivityStatusBarProps) {
   const [expanded, setExpanded] = useState(false);
   const [nowMs, setNowMs] = useState(0);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const copyTimerRef = useRef<number | null>(null);
 
   const latest = entries[0] ?? null;
   const isRunning = latest?.status === 'running';
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
+
+  async function handleCopyClick() {
+    if (!onCopyDebugSnapshot) return;
+    if (copyTimerRef.current !== null) {
+      window.clearTimeout(copyTimerRef.current);
+    }
+    try {
+      const ok = await onCopyDebugSnapshot();
+      setCopyState(ok ? 'copied' : 'failed');
+    } catch {
+      setCopyState('failed');
+    }
+    copyTimerRef.current = window.setTimeout(() => {
+      setCopyState('idle');
+    }, 2200);
+  }
+
+  const copyDebugButton = onCopyDebugSnapshot ? (
+    <button
+      type="button"
+      onClick={() => void handleCopyClick()}
+      title="Copy a secret-free JSON debug snapshot (tenant, runs, steps, logs, activity) to paste into chat"
+      className={`inline-flex min-h-7 items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+        copyState === 'copied'
+          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-200'
+          : copyState === 'failed'
+            ? 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-800 dark:bg-rose-950/70 dark:text-rose-200'
+            : 'border-black/10 bg-white/80 text-slate-700 hover:bg-white dark:border-white/10 dark:bg-slate-950/60 dark:text-slate-200 dark:hover:bg-slate-900'
+      }`}
+    >
+      {copyState === 'copied' ? (
+        <Check className="h-3 w-3" aria-hidden="true" />
+      ) : (
+        <Copy className="h-3 w-3" aria-hidden="true" />
+      )}
+      <span>
+        {copyState === 'copied'
+          ? 'Copied!'
+          : copyState === 'failed'
+            ? 'Copy failed'
+            : 'Copy Debug'}
+      </span>
+    </button>
+  ) : null;
 
   useEffect(() => {
     if (!isRunning) {
@@ -110,6 +168,7 @@ export function ActivityStatusBar({
             )}
           </span>
         </div>
+        {copyDebugButton}
       </div>
     );
   }
@@ -189,6 +248,7 @@ export function ActivityStatusBar({
               <ChevronDown className="h-3 w-3" aria-hidden="true" />
             )}
           </button>
+          {copyDebugButton}
         </div>
       </div>
 

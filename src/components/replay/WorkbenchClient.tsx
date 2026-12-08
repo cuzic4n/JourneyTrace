@@ -1159,6 +1159,85 @@ export function WorkbenchClient({
     setMfaDrawerOpen(true);
   }
 
+  async function handleCopyDebugSnapshot(): Promise<boolean> {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      return false;
+    }
+
+    const snapshot = {
+      capturedAt: new Date().toISOString(),
+      tenant: selectedTenant
+        ? {
+            id: selectedTenant.id,
+            name: selectedTenant.name,
+            fqdn: selectedTenant.fqdn,
+            realm: selectedTenant.realm,
+            isDemo,
+            activeDebugSources,
+          }
+        : null,
+      search: {
+        selectedPreset,
+        searchWindow,
+        hasSearched,
+        searchError,
+        runsCount: runs.length,
+        runs: runs.slice(0, 25).map((r) => ({
+          trackingId: r.trackingId,
+          treeName: r.treeName,
+          principal: r.principal,
+          status: r.status,
+          durationMs: r.durationMs,
+          startTime: r.startTime,
+          endTime: r.endTime,
+          lastNodeDisplayName: r.lastNodeDisplayName,
+          transactionIds: r.transactionIds,
+        })),
+      },
+      selectedRun,
+      trace: trace
+        ? {
+            redactedForRole: trace.redactedForRole,
+            queriedDebugSources: trace.queriedDebugSources ?? [],
+            stepCount: trace.steps.length,
+            steps: trace.steps.map((s) => ({
+              index: s.index,
+              nodeId: s.nodeId,
+              displayName: s.displayName,
+              nodeType: s.nodeType,
+              nodeOutcome: s.nodeOutcome,
+              transactionId: s.transactionId,
+              isFailure: s.isFailure,
+              durationFromPrevMs: s.durationFromPrevMs,
+              debugLogCount: s.debugLogs.length,
+              sampleLogs: s.debugLogs.slice(0, 5).map((l) => ({
+                level: l.level,
+                logSource: l.logSource,
+                source: l.source,
+                timestamp: l.timestamp,
+                message: l.message.slice(0, 300),
+              })),
+            })),
+          }
+        : null,
+      journey: {
+        loaded: Boolean(journey),
+        treeName: journey?.treeName ?? null,
+        rev: journey?.rev ?? null,
+        nodeCount: journey ? Object.keys(journey.nodesJson).length : 0,
+        journeyError,
+      },
+      recentActivity: activityEntries.slice(0, 10),
+    };
+
+    try {
+      await navigator.clipboard.writeText(JSON.stringify(snapshot, null, 2));
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar */}
@@ -1269,6 +1348,7 @@ export function WorkbenchClient({
           tenantFqdn={selectedTenant?.fqdn}
           isDemo={isDemo}
           onClear={() => setActivityEntries([])}
+          onCopyDebugSnapshot={handleCopyDebugSnapshot}
         />
 
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">

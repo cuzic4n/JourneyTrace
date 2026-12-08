@@ -45,6 +45,7 @@ import {
 import {
   computeEdgeAvoidanceOffset,
   computeReadableNodePositions,
+  formatOutcomeLabel,
 } from '@/lib/graph/layout';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
@@ -167,9 +168,10 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
               fontSize: 10,
               fontWeight: labelStyle?.fontWeight ?? 600,
             }}
+            title={labelStr}
             className="nodrag nopan rounded-md border border-white/15 px-1.5 py-0.5 font-mono leading-tight shadow-xs"
           >
-            {labelStr}
+            {formatOutcomeLabel(labelStr)}
           </div>
         </EdgeLabelRenderer>
       ) : null}

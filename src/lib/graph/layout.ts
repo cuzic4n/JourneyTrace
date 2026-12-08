@@ -266,3 +266,16 @@ export function computeEdgeAvoidanceOffset(
   const clamped = Math.max(-MAX_AVOIDANCE_OFFSET, Math.min(MAX_AVOIDANCE_OFFSET, chosen));
   return Math.round(clamped);
 }
+
+const UUID_OUTCOME_PREFIX_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}[-:]/i;
+
+/**
+ * Strips PingOne AIC's `PageNode` child UUID prefix (e.g.
+ * `9ba5ab98-b1dc-4152-b3a9-cbf90ebe0140-outcome` -> `outcome`) for clean UI labels.
+ */
+export function formatOutcomeLabel(raw: string): string {
+  const cleaned = raw.replace(UUID_OUTCOME_PREFIX_RE, '').trim();
+  return cleaned || raw;
+}
+
