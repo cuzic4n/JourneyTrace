@@ -14,6 +14,7 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import {
   inferCrashedNodeInBundle,
+  resolveFailureTargetInBundle,
   resolveNodeContextInBundle,
 } from '@/lib/graph/builder';
 import type { CorrelatedDebugLog, JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
@@ -258,6 +259,19 @@ export function NodeInspector({
     const isEnclosingCrashInnerTree = Boolean(
       inferredCrash && inferredCrash.enclosingInnerNodeIds.includes(effectiveNodeId),
     );
+    const resolvedFailure = resolveFailureTargetInBundle(effectiveRoot ?? effectiveActive, trace);
+    const isRoutedFailureNode = Boolean(
+      resolvedFailure &&
+        !resolvedFailure.isInferredCrash &&
+        resolvedFailure.isRoutedFailure &&
+        resolvedFailure.nodeId === effectiveNodeId,
+    );
+    const isEnclosingRoutedFailureInnerTree = Boolean(
+      resolvedFailure &&
+        !resolvedFailure.isInferredCrash &&
+        resolvedFailure.isRoutedFailure &&
+        resolvedFailure.enclosingInnerNodeIds.includes(effectiveNodeId),
+    );
 
     const crashDebugLogs: CorrelatedDebugLog[] = [];
     if (isInferredCrashNode && inferredCrash && trace) {
@@ -319,6 +333,9 @@ export function NodeInspector({
       inferredCrash,
       isInferredCrashNode,
       isEnclosingCrashInnerTree,
+      resolvedFailure,
+      isRoutedFailureNode,
+      isEnclosingRoutedFailureInnerTree,
       crashDebugLogs,
       highlightedLines,
       directExceptionLogs,
@@ -562,6 +579,56 @@ export function NodeInspector({
               </div>
             ) : null}
 
+            {nodeDetails.isRoutedFailureNode && nodeDetails.resolvedFailure ? (
+              <div
+                data-testid="routed-failure-callout"
+                className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 dark:border-rose-900/70 dark:bg-rose-950/45 dark:text-rose-100"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">Journey Failure Point</div>
+                  <p className="leading-relaxed text-rose-900 dark:text-rose-200">
+                    Step #{nodeDetails.resolvedFailure.stepNumber} (
+                    <span className="font-semibold">{nodeDetails.displayName}</span>) returned
+                    outcome{' '}
+                    <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px] dark:bg-rose-900/60">
+                      {nodeDetails.resolvedFailure.outcome ?? 'failure'}
+                    </code>
+                    , which routed to Failure and ended the journey.
+                  </p>
+                </div>
+              </div>
+            ) : !nodeDetails.isInferredCrashNode &&
+              !nodeDetails.isEnclosingCrashInnerTree &&
+              nodeDetails.isEnclosingRoutedFailureInnerTree &&
+              nodeDetails.resolvedFailure ? (
+              <div
+                data-testid="inner-routed-failure-callout"
+                className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 dark:border-rose-900/70 dark:bg-rose-950/45 dark:text-rose-100"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                  aria-hidden="true"
+                />
+                <div className="leading-relaxed">
+                  <span className="font-semibold">Inner Sub-Tree Failure:</span>{' '}
+                  <span className="font-semibold">{nodeDetails.resolvedFailure.displayName}</span>{' '}
+                  (Step #{nodeDetails.resolvedFailure.stepNumber}, outcome{' '}
+                  <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px] dark:bg-rose-900/60">
+                    {nodeDetails.resolvedFailure.outcome ?? 'failure'}
+                  </code>
+                  ) inside{' '}
+                  <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px] dark:bg-rose-900/60">
+                    {nodeDetails.resolvedFailure.treeName}
+                  </code>{' '}
+                  routed to Failure.
+                </div>
+              </div>
+            ) : null}
+
             {!nodeDetails.isInferredCrashNode && nodeDetails.directExceptionLogs.length > 0 ? (
               <div
                 data-testid="node-log-exception-callout"
@@ -798,11 +865,15 @@ export function NodeInspector({
                     step.nodeId !== nodeDetails.nodeId && nodeDetails.pageChildIdSet.has(step.nodeId);
                   const isInnerTreeStep =
                     step.nodeId !== nodeDetails.nodeId && nodeDetails.nestedNodeIdSet.has(step.nodeId);
+                  const isRoutedFailureStep = Boolean(
+                    nodeDetails.resolvedFailure?.isRoutedFailure &&
+                      step.index === nodeDetails.resolvedFailure.stepNumber,
+                  );
                   return (
                   <div
                     key={`${step.index}-${step.nodeId}-${step.transactionId}`}
                     className={`rounded-lg border p-3 ${
-                      step.isFailure
+                      step.isFailure || isRoutedFailureStep
                         ? 'border-rose-300 bg-rose-50/50 dark:border-rose-900/70 dark:bg-rose-950/25'
                         : stepExceptionCount > 0
                           ? 'border-orange-300 bg-orange-50/45 dark:border-orange-800/80 dark:bg-orange-950/20'

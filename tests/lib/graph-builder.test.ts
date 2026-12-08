@@ -1049,4 +1049,263 @@ describe('resolveStepTargetInBundle & playback inner-tree tracking', () => {
       }),
     ]);
   });
+
+  it('unwinds routed-to-Failure outcomes through nested inner trees to PushResultVerifierNode', () => {
+    const pushSubTree: JourneyBundle = {
+      treeName: 'RegisterOrUsePush',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T21:30:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-push-wait',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 760, y: 100 },
+          [AIC_FAILURE_NODE_ID]: { x: 760, y: 260 },
+        },
+        nodes: {
+          'node-push-wait': {
+            displayName: 'Push Wait Node',
+            nodeType: 'PushWaitNode',
+            x: 240,
+            y: 120,
+            connections: {
+              DONE: 'node-push-verifier',
+              EXPIRED: AIC_FAILURE_NODE_ID,
+            },
+          },
+          'node-push-verifier': {
+            displayName: 'Push Result Verifier Node',
+            nodeType: 'PushResultVerifierNode',
+            x: 500,
+            y: 120,
+            connections: {
+              TRUE: AIC_SUCCESS_NODE_ID,
+              FALSE: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-push-wait': { _id: 'node-push-wait', nodeType: 'PushWaitNode' },
+        'node-push-verifier': { _id: 'node-push-verifier', nodeType: 'PushResultVerifierNode' },
+      },
+      scriptsJson: {},
+      nestedTrees: {},
+    };
+
+    const orgLoginTree: JourneyBundle = {
+      treeName: 'OrgLogin',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T21:30:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-push-auth',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 560, y: 100 },
+          [AIC_FAILURE_NODE_ID]: { x: 560, y: 240 },
+        },
+        nodes: {
+          'node-push-auth': {
+            displayName: 'Push Auth',
+            nodeType: 'InnerTreeEvaluatorNode',
+            x: 280,
+            y: 120,
+            connections: {
+              true: AIC_SUCCESS_NODE_ID,
+              false: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-push-auth': {
+          _id: 'node-push-auth',
+          nodeType: 'InnerTreeEvaluatorNode',
+          tree: 'RegisterOrUsePush',
+        },
+      },
+      scriptsJson: {},
+      nestedTrees: {
+        RegisterOrUsePush: pushSubTree,
+      },
+    };
+
+    const rootTree: JourneyBundle = {
+      treeName: 'OrgLogin_EmailDomain',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T21:30:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-org-login',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 560, y: 100 },
+          [AIC_FAILURE_NODE_ID]: { x: 560, y: 240 },
+        },
+        nodes: {
+          'node-org-login': {
+            displayName: 'Organization Login',
+            nodeType: 'InnerTreeEvaluatorNode',
+            x: 280,
+            y: 120,
+            connections: {
+              true: AIC_SUCCESS_NODE_ID,
+              false: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-org-login': {
+          _id: 'node-org-login',
+          nodeType: 'InnerTreeEvaluatorNode',
+          tree: 'OrgLogin',
+        },
+      },
+      scriptsJson: {},
+      nestedTrees: {
+        OrgLogin: orgLoginTree,
+      },
+    };
+
+    const pushDeniedTrace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-387072',
+        transactionIds: ['tx-push-deny'],
+        treeName: 'OrgLogin_EmailDomain',
+        principal: 'admin@hertz.com',
+        status: 'failure',
+        startTime: '2026-12-08T21:31:44.163Z',
+        endTime: '2026-12-08T21:31:57.275Z',
+        durationMs: 13112,
+        lastNodeId: 'node-org-login',
+        lastNodeDisplayName: 'Organization Login',
+      },
+      steps: [
+        {
+          index: 22,
+          timestamp: '2026-12-08T21:31:57.263Z',
+          durationFromPrevMs: 5139,
+          nodeId: 'node-push-wait',
+          displayName: 'Push Wait Node',
+          nodeType: 'PushWaitNode',
+          nodeOutcome: 'DONE',
+          transactionId: 'tx-push-deny',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 23,
+          timestamp: '2026-12-08T21:31:57.267Z',
+          durationFromPrevMs: 4,
+          nodeId: 'node-push-verifier',
+          displayName: 'Push Result Verifier Node',
+          nodeType: 'PushResultVerifierNode',
+          nodeOutcome: 'FALSE',
+          transactionId: 'tx-push-deny',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 24,
+          timestamp: '2026-12-08T21:31:57.267Z',
+          durationFromPrevMs: 0,
+          nodeId: 'node-push-auth',
+          displayName: 'Push Auth',
+          nodeType: 'InnerTreeEvaluatorNode',
+          nodeOutcome: 'false',
+          transactionId: 'tx-push-deny',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 25,
+          timestamp: '2026-12-08T21:31:57.275Z',
+          durationFromPrevMs: 0,
+          nodeId: 'node-org-login',
+          displayName: 'Organization Login',
+          nodeType: 'InnerTreeEvaluatorNode',
+          nodeOutcome: 'false',
+          transactionId: 'tx-push-deny',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 26,
+          timestamp: '2026-12-08T21:31:57.275Z',
+          durationFromPrevMs: 8,
+          nodeId: AIC_FAILURE_NODE_ID,
+          displayName: 'Failure',
+          nodeType: 'Failure',
+          nodeOutcome: 'FAILED',
+          transactionId: 'tx-push-deny',
+          loopCount: 1,
+          isFailure: true,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    expect(inferCrashedNodeInBundle(rootTree, pushDeniedTrace)).toBeNull();
+    expect(resolveFailureTargetInBundle(rootTree, pushDeniedTrace)).toMatchObject({
+      nodeId: 'node-push-verifier',
+      displayName: 'Push Result Verifier Node',
+      treeName: 'RegisterOrUsePush',
+      subTreePath: ['OrgLogin', 'RegisterOrUsePush'],
+      enclosingInnerNodeIds: ['node-org-login', 'node-push-auth'],
+      stepIndex: 1,
+      stepNumber: 23,
+      outcome: 'FALSE',
+      isInferredCrash: false,
+      isRoutedFailure: true,
+    });
+
+    const leafGraph = buildReactFlowGraph(pushSubTree, pushDeniedTrace, null, {
+      rootBundle: rootTree,
+    });
+    const leafNodes = new Map(leafGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(leafNodes.get('node-push-verifier')).toMatchObject({
+      visualState: 'failed',
+      hasFailure: true,
+    });
+    expect(leafNodes.get('node-push-wait')).toMatchObject({
+      visualState: 'completed',
+      hasFailure: false,
+    });
+
+    const midGraph = buildReactFlowGraph(orgLoginTree, pushDeniedTrace, null, {
+      rootBundle: rootTree,
+    });
+    const midNodes = new Map(midGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(midNodes.get('node-push-auth')).toMatchObject({
+      visualState: 'failed',
+      hasFailure: true,
+    });
+
+    const rootGraph = buildReactFlowGraph(rootTree, pushDeniedTrace, null, {
+      rootBundle: rootTree,
+    });
+    const rootNodes = new Map(rootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(rootNodes.get('node-org-login')).toMatchObject({
+      visualState: 'failed',
+      hasFailure: true,
+    });
+
+    // Scrubbing to stepIndex 0 (Push Wait Node, before Push Result Verifier Node) must not mark failed yet
+    const earlyLeafGraph = buildReactFlowGraph(pushSubTree, pushDeniedTrace, 0, {
+      rootBundle: rootTree,
+    });
+    const earlyLeafNodes = new Map(
+      earlyLeafGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(earlyLeafNodes.get('node-push-verifier')?.visualState).toBe('untraversed');
+    expect(earlyLeafNodes.get('node-push-verifier')?.hasFailure).toBe(false);
+  });
 });

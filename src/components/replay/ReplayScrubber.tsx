@@ -23,6 +23,7 @@ interface ReplayScrubberProps {
   onChangeStepIndex: (nextIndex: number | null) => void;
   activeTreeName?: string;
   failureTargetLabel?: string;
+  failureStepIndex?: number | null;
   onJumpToFailure?: () => void;
   exceptionTargetLabel?: string;
   exceptionTargetCount?: number;
@@ -51,6 +52,7 @@ export function ReplayScrubber({
   onChangeStepIndex,
   activeTreeName,
   failureTargetLabel,
+  failureStepIndex,
   onJumpToFailure,
   exceptionTargetLabel,
   exceptionTargetCount,
@@ -387,7 +389,10 @@ export function ReplayScrubber({
               {activeStep.nodeOutcome ? (
                 <span
                   className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
-                    activeStep.isFailure
+                    activeStep.isFailure ||
+                    (failureStepIndex !== null &&
+                      failureStepIndex !== undefined &&
+                      activeStepIndex === failureStepIndex)
                       ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200'
                       : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/60 dark:text-emerald-200'
                   }`}

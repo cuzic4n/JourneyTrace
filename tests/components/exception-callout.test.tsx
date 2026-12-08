@@ -201,4 +201,174 @@ describe('exception callout rendering', () => {
     expect(captureActivityHtml).toContain('Inner Sub-Tree / Collector Log Exception (1)');
     expect(captureActivityHtml).toContain('Save Login (Step #20)');
   });
+
+  it('highlights routed-to-Failure decision nodes on ReplayScrubber and NodeInspector', () => {
+    const pushSubTree: JourneyBundle = {
+      treeName: 'RegisterOrUsePush',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T21:30:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-push-verifier',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 520, y: 120 },
+          [AIC_FAILURE_NODE_ID]: { x: 520, y: 260 },
+        },
+        nodes: {
+          'node-push-verifier': {
+            displayName: 'Push Result Verifier Node',
+            nodeType: 'PushResultVerifierNode',
+            x: 260,
+            y: 120,
+            connections: {
+              TRUE: AIC_SUCCESS_NODE_ID,
+              FALSE: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-push-verifier': { _id: 'node-push-verifier', nodeType: 'PushResultVerifierNode' },
+      },
+      scriptsJson: {},
+      nestedTrees: {},
+    };
+
+    const root: JourneyBundle = {
+      treeName: 'OrgLogin_EmailDomain',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T21:30:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-org-login',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 520, y: 120 },
+          [AIC_FAILURE_NODE_ID]: { x: 520, y: 260 },
+        },
+        nodes: {
+          'node-org-login': {
+            displayName: 'Organization Login',
+            nodeType: 'InnerTreeEvaluatorNode',
+            x: 260,
+            y: 120,
+            connections: {
+              true: AIC_SUCCESS_NODE_ID,
+              false: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-org-login': {
+          _id: 'node-org-login',
+          nodeType: 'InnerTreeEvaluatorNode',
+          tree: 'RegisterOrUsePush',
+        },
+      },
+      scriptsJson: {},
+      nestedTrees: {
+        RegisterOrUsePush: pushSubTree,
+      },
+    };
+
+    const trace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-387072',
+        treeName: 'OrgLogin_EmailDomain',
+        principal: 'admin@hertz.com',
+        startTime: '2026-12-08T21:31:44.163Z',
+        endTime: '2026-12-08T21:31:57.275Z',
+        durationMs: 13112,
+        status: 'failure',
+        lastNodeId: 'node-org-login',
+        lastNodeDisplayName: 'Organization Login',
+        transactionIds: ['tx-push'],
+      },
+      steps: [
+        {
+          index: 23,
+          timestamp: '2026-12-08T21:31:57.267Z',
+          durationFromPrevMs: 4,
+          nodeId: 'node-push-verifier',
+          displayName: 'Push Result Verifier Node',
+          nodeType: 'PushResultVerifierNode',
+          nodeOutcome: 'FALSE',
+          transactionId: 'tx-push',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 25,
+          timestamp: '2026-12-08T21:31:57.275Z',
+          durationFromPrevMs: 0,
+          nodeId: 'node-org-login',
+          displayName: 'Organization Login',
+          nodeType: 'InnerTreeEvaluatorNode',
+          nodeOutcome: 'false',
+          transactionId: 'tx-push',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 26,
+          timestamp: '2026-12-08T21:31:57.275Z',
+          durationFromPrevMs: 8,
+          nodeId: AIC_FAILURE_NODE_ID,
+          displayName: 'Failure',
+          nodeType: 'Failure',
+          nodeOutcome: 'FAILED',
+          transactionId: 'tx-push',
+          loopCount: 1,
+          isFailure: true,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    const scrubberHtml = renderToStaticMarkup(
+      <ReplayScrubber
+        trace={trace}
+        activeStepIndex={0}
+        onChangeStepIndex={vi.fn()}
+        failureTargetLabel="Push Result Verifier Node"
+        failureStepIndex={0}
+        onJumpToFailure={vi.fn()}
+      />,
+    );
+    expect(scrubberHtml).toContain('Jump to Failure (Push Result Verifier Node)');
+    expect(scrubberHtml).toContain('bg-rose-100 text-rose-800');
+
+    const verifierHtml = renderToStaticMarkup(
+      <NodeInspector
+        rootBundle={root}
+        activeBundle={pushSubTree}
+        trace={trace}
+        selectedNodeId="node-push-verifier"
+        activeStepIndex={0}
+        userRole="iam_engineer"
+      />,
+    );
+    expect(verifierHtml).toContain('data-testid="routed-failure-callout"');
+    expect(verifierHtml).toContain('Journey Failure Point');
+    expect(verifierHtml).toContain('FALSE');
+
+    const orgLoginHtml = renderToStaticMarkup(
+      <NodeInspector
+        rootBundle={root}
+        activeBundle={root}
+        trace={trace}
+        selectedNodeId="node-org-login"
+        activeStepIndex={1}
+        userRole="iam_engineer"
+      />,
+    );
+    expect(orgLoginHtml).toContain('data-testid="inner-routed-failure-callout"');
+    expect(orgLoginHtml).toContain('Inner Sub-Tree Failure:');
+    expect(orgLoginHtml).toContain('Push Result Verifier Node');
+  });
 });

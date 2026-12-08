@@ -306,11 +306,10 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
 
           {!data.isInferredCrash &&
           data.hasFailure &&
-          data.innerTreeName &&
-          data.stepNumbers.length === 0 ? (
+          data.innerTreeName ? (
             <span
               className="inline-flex items-center rounded-md bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
-              title="An inner node in this sub-tree failed before returning"
+              title="An inner node in this sub-tree failed or routed to Failure"
             >
               Inner Failure
             </span>
@@ -418,9 +417,11 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
                 openInnerTree(data.innerTreeName!);
               }}
               className={`nodrag nopan inline-flex min-h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                nestedExceptionCount > 0 && !data.hasFailure
-                  ? 'border-orange-400 bg-orange-100/80 text-orange-950 hover:bg-orange-200/80 dark:border-orange-700 dark:bg-orange-950/80 dark:text-orange-100 dark:hover:bg-orange-900/80'
-                  : 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70'
+                data.hasFailure
+                  ? 'border-rose-400 bg-rose-100/80 text-rose-950 hover:bg-rose-200/80 dark:border-rose-700 dark:bg-rose-950/80 dark:text-rose-100 dark:hover:bg-rose-900/80'
+                  : nestedExceptionCount > 0
+                    ? 'border-orange-400 bg-orange-100/80 text-orange-950 hover:bg-orange-200/80 dark:border-orange-700 dark:bg-orange-950/80 dark:text-orange-100 dark:hover:bg-orange-900/80'
+                    : 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70'
               }`}
             >
               <GitBranch className="h-3 w-3" aria-hidden="true" />

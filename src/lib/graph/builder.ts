@@ -232,9 +232,12 @@ export interface ResolvedFailureTarget {
   displayName: string;
   treeName: string;
   subTreePath: string[];
+  enclosingInnerNodeIds: string[];
   stepIndex: number;
   stepNumber: number;
+  outcome?: string | null;
   isInferredCrash: boolean;
+  isRoutedFailure?: boolean;
   inferredCrash: InferredCrashedNode | null;
 }
 
@@ -542,9 +545,163 @@ export function inferCrashedNodeInBundle(
   };
 }
 
+function resolveConnectionTarget(
+  connections: Record<string, string>,
+  outcome: string | null,
+): string | undefined {
+  if (!outcome) {
+    return undefined;
+  }
+  if (connections[outcome]) {
+    return connections[outcome];
+  }
+  const lower = outcome.toLowerCase();
+  for (const [key, target] of Object.entries(connections)) {
+    if (key.toLowerCase() === lower) {
+      return target;
+    }
+  }
+  return undefined;
+}
+
+function resolveRoutedFailureInBundle(
+  rootBundle: JourneyBundle | null,
+  trace: JourneyTrace,
+): ResolvedFailureTarget | null {
+  let terminalFailureIdx = -1;
+  for (let i = trace.steps.length - 1; i >= 0; i -= 1) {
+    if (trace.steps[i]?.nodeId === AIC_FAILURE_NODE_ID) {
+      terminalFailureIdx = i;
+      break;
+    }
+  }
+  if (terminalFailureIdx < 0) {
+    return null;
+  }
+
+  if (!rootBundle) {
+    for (let i = terminalFailureIdx - 1; i >= 0; i -= 1) {
+      const candidate = trace.steps[i];
+      if (
+        !candidate ||
+        candidate.nodeId === AIC_FAILURE_NODE_ID ||
+        candidate.nodeId === AIC_SUCCESS_NODE_ID
+      ) {
+        continue;
+      }
+      const outcomeLower = candidate.nodeOutcome?.toLowerCase() ?? '';
+      if (
+        candidate.nodeType === 'InnerTreeEvaluatorNode' &&
+        (outcomeLower === 'false' || candidate.isFailure)
+      ) {
+        continue;
+      }
+      if (candidate.isFailure || outcomeLower === 'false') {
+        return {
+          nodeId: candidate.nodeId,
+          displayName: candidate.displayName || candidate.nodeId,
+          treeName: trace.run.treeName,
+          subTreePath: [],
+          enclosingInnerNodeIds: [],
+          stepIndex: i,
+          stepNumber: candidate.index,
+          outcome: candidate.nodeOutcome,
+          isInferredCrash: false,
+          isRoutedFailure: true,
+          inferredCrash: null,
+        };
+      }
+      break;
+    }
+    return null;
+  }
+
+  let expectedBundle: JourneyBundle | null = null;
+  let expectedSubTreePath: string[] = [];
+  let expectedEnclosing: string[] = [];
+  let deepestMatch: ResolvedFailureTarget | null = null;
+
+  for (let cursor = terminalFailureIdx - 1; cursor >= 0; cursor -= 1) {
+    const step = trace.steps[cursor];
+    if (
+      !step ||
+      step.nodeId === AIC_FAILURE_NODE_ID ||
+      step.nodeId === AIC_SUCCESS_NODE_ID
+    ) {
+      continue;
+    }
+
+    let loc: BundleNodeLocation | null = null;
+    if (expectedBundle) {
+      if (asRecord(expectedBundle.treeJson.nodes)[step.nodeId]) {
+        loc = {
+          bundle: expectedBundle,
+          subTreePath: expectedSubTreePath,
+          enclosingInnerNodeIds: expectedEnclosing,
+        };
+      } else {
+        loc = findNodeLocationInBundle(
+          expectedBundle,
+          step.nodeId,
+          expectedSubTreePath,
+          expectedEnclosing,
+        );
+      }
+      if (!loc) {
+        break;
+      }
+    } else {
+      loc = findNodeLocationInBundle(rootBundle, step.nodeId);
+      if (!loc) {
+        break;
+      }
+    }
+
+    const treeMeta = asRecord(asRecord(loc.bundle.treeJson.nodes)[step.nodeId]);
+    const nodeConfig = asRecord(asRecord(loc.bundle.nodesJson)[step.nodeId]);
+    const connections = extractConnections(treeMeta);
+    const targetId = resolveConnectionTarget(connections, step.nodeOutcome);
+    const routesToFailure = targetId === AIC_FAILURE_NODE_ID || step.isFailure;
+    if (!routesToFailure) {
+      break;
+    }
+
+    const nodeType = extractNodeType(treeMeta, nodeConfig);
+    const displayName =
+      step.displayName || extractDisplayName(step.nodeId, nodeType, treeMeta, nodeConfig);
+
+    deepestMatch = {
+      nodeId: step.nodeId,
+      displayName,
+      treeName: loc.bundle.treeName,
+      subTreePath: loc.subTreePath,
+      enclosingInnerNodeIds: loc.enclosingInnerNodeIds,
+      stepIndex: cursor,
+      stepNumber: step.index,
+      outcome: step.nodeOutcome,
+      isInferredCrash: false,
+      isRoutedFailure: true,
+      inferredCrash: null,
+    };
+
+    const innerTreeName = extractInnerTreeName(treeMeta, nodeConfig);
+    if (innerTreeName && loc.bundle.nestedTrees?.[innerTreeName]) {
+      expectedBundle = loc.bundle.nestedTrees[innerTreeName];
+      expectedSubTreePath = [...loc.subTreePath, innerTreeName];
+      expectedEnclosing = [...loc.enclosingInnerNodeIds, step.nodeId];
+      continue;
+    }
+
+    break;
+  }
+
+  return deepestMatch;
+}
+
 /**
- * Resolves the root-cause failing node (uncaught exception crash target or
- * explicit non-terminal failure step) across root and nested sub-trees.
+ * Resolves the root-cause failing node (uncaught exception crash target,
+ * routed-to-Failure decision node across inner trees, or explicit non-terminal
+ * failure step) across root and nested sub-trees.
  */
 export function resolveFailureTargetInBundle(
   rootBundle: JourneyBundle | null,
@@ -562,12 +719,20 @@ export function resolveFailureTargetInBundle(
         displayName: inferredCrash.displayName,
         treeName: inferredCrash.treeName,
         subTreePath: inferredCrash.subTreePath,
+        enclosingInnerNodeIds: inferredCrash.enclosingInnerNodeIds,
         stepIndex: inferredCrash.failureStepIndex,
         stepNumber: inferredCrash.failureStepNumber,
+        outcome: null,
         isInferredCrash: true,
+        isRoutedFailure: false,
         inferredCrash,
       };
     }
+  }
+
+  const routedFailure = resolveRoutedFailureInBundle(rootBundle, trace);
+  if (routedFailure) {
+    return routedFailure;
   }
 
   const nonTerminalIdx = trace.steps.findIndex(
@@ -583,9 +748,12 @@ export function resolveFailureTargetInBundle(
       displayName: step.displayName || step.nodeId,
       treeName: loc?.bundle.treeName ?? rootBundle?.treeName ?? trace.run.treeName,
       subTreePath: loc?.subTreePath ?? [],
+      enclosingInnerNodeIds: loc?.enclosingInnerNodeIds ?? [],
       stepIndex: nonTerminalIdx,
       stepNumber: step.index,
+      outcome: step.nodeOutcome,
       isInferredCrash: false,
+      isRoutedFailure: false,
       inferredCrash: null,
     };
   }
@@ -600,9 +768,12 @@ export function resolveFailureTargetInBundle(
     displayName: fallbackStep.displayName || fallbackStep.nodeId,
     treeName: rootBundle?.treeName ?? trace.run.treeName,
     subTreePath: [],
+    enclosingInnerNodeIds: [],
     stepIndex: fallbackIdx,
     stepNumber: fallbackStep.index,
+    outcome: fallbackStep.nodeOutcome,
     isInferredCrash: false,
+    isRoutedFailure: false,
     inferredCrash: null,
   };
 }
@@ -827,6 +998,18 @@ export function buildReactFlowGraph(
         activeStepIndex === undefined ||
         activeStepIndex >= inferredCrash.failureStepIndex),
   );
+  const resolvedFailure = resolveFailureTargetInBundle(
+    options?.rootBundle ?? journey,
+    trace,
+  );
+  const isRoutedFailureVisible = Boolean(
+    resolvedFailure &&
+      !resolvedFailure.isInferredCrash &&
+      resolvedFailure.isRoutedFailure &&
+      (activeStepIndex === null ||
+        activeStepIndex === undefined ||
+        activeStepIndex >= resolvedFailure.stepIndex),
+  );
 
   const isRootTree =
     !trace ||
@@ -1015,6 +1198,17 @@ export function buildReactFlowGraph(
         inferredCrash &&
         inferredCrash.enclosingInnerNodeIds.includes(nodeId),
     );
+    const isRoutedFailureTarget = Boolean(
+      isRoutedFailureVisible &&
+        resolvedFailure &&
+        journey.treeName === resolvedFailure.treeName &&
+        nodeId === resolvedFailure.nodeId,
+    );
+    const isEnclosingRoutedFailureInnerTree = Boolean(
+      isRoutedFailureVisible &&
+        resolvedFailure &&
+        resolvedFailure.enclosingInnerNodeIds.includes(nodeId),
+    );
     const isPageChildCurrentStep = Boolean(
       activeStep && pageChildren.some((child) => child.id === activeStep.nodeId),
     );
@@ -1060,7 +1254,9 @@ export function buildReactFlowGraph(
     const hasFailure =
       matchedSteps.some((s) => s.isFailure) ||
       isCrashedTarget ||
-      isEnclosingCrashInnerTree;
+      isEnclosingCrashInnerTree ||
+      isRoutedFailureTarget ||
+      isEnclosingRoutedFailureInnerTree;
 
     let visualState: NodeVisualState = 'untraversed';
     if (isCrashedTarget) {
@@ -1073,7 +1269,7 @@ export function buildReactFlowGraph(
           : 'failed';
     } else if (isCurrentStep) {
       visualState = 'active';
-    } else if (isEnclosingCrashInnerTree) {
+    } else if (isEnclosingCrashInnerTree || isEnclosingRoutedFailureInnerTree) {
       visualState = 'failed';
     } else if (matchedSteps.length > 0) {
       if (hasFailure) {

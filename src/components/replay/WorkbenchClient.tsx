@@ -1602,6 +1602,7 @@ export function WorkbenchClient({
               onChangeStepIndex={handleChangeStepIndex}
               activeTreeName={activeStepTreeName}
               failureTargetLabel={failureTarget?.displayName}
+              failureStepIndex={failureTarget?.stepIndex ?? null}
               onJumpToFailure={failureTarget ? handleJumpToFailure : undefined}
               exceptionTargetLabel={primaryExceptionTarget?.displayName}
               exceptionTargetCount={jumpableExceptionTargets.length}
