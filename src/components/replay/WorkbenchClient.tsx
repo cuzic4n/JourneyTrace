@@ -6,7 +6,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   Bot,
+  Loader2,
   LogOut,
+  PanelLeftOpen,
   ScrollText,
   Server,
   ShieldCheck,
@@ -22,16 +24,30 @@ import { findSubTreePath } from '@/lib/graph/builder';
 import type { JourneyRunSummary, JourneyTrace } from '@/lib/logs/provider';
 import {
   ALLOWED_DEBUG_LOG_SOURCES,
+  DEFAULT_DEBUG_LOG_SOURCES,
   resolveTenantLogSources,
   type DebugLogSource,
 } from '@/lib/logs/sources';
+import {
+  describeApiFailure,
+  isAsleepApiFailure,
+  prependActivityEntry,
+  updateActivityEntry,
+  type ActivityLogEntry,
+  type ActivityStepItem,
+} from '@/lib/replay/activity';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { AiDebuggerPanel } from '@/components/ai/AiDebuggerPanel';
+import { ActivityStatusBar } from './ActivityStatusBar';
 import { JourneyCanvas } from './JourneyCanvas';
 import { NodeInspector } from './NodeInspector';
 import { ReplayScrubber } from './ReplayScrubber';
 import { RunSearchPanel, type RunSearchCriteria } from './RunSearchPanel';
-import { TenantSelector, type TenantAsleepBannerState } from './TenantSelector';
+import {
+  TenantSelector,
+  type TenantAsleepBannerState,
+  type TenantTestActivityEvent,
+} from './TenantSelector';
 import { UserMfaDrawer } from './UserMfaDrawer';
 
 export interface WorkbenchAiContext {
@@ -79,6 +95,36 @@ function buildTraceUrl(
   return `/api/tenants/${encodeURIComponent(tenantId)}/runs/${encodeURIComponent(run.trackingId)}?${params.toString()}`;
 }
 
+let activitySeq = 0;
+
+function formatActivityClock(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
+
+function makeActivityEntry(params: {
+  tenantName: string;
+  title: string;
+  detail?: string;
+  steps?: ActivityStepItem[];
+}): ActivityLogEntry {
+  const now = Date.now();
+  activitySeq += 1;
+  return {
+    id: `act-${now}-${activitySeq}`,
+    startedAtMs: now,
+    timestamp: formatActivityClock(now),
+    tenantName: params.tenantName,
+    title: params.title,
+    detail: params.detail,
+    status: 'running',
+    steps: params.steps ?? [],
+  };
+}
+
 export function WorkbenchClient({
   user,
   initialTenants,
@@ -113,12 +159,15 @@ export function WorkbenchClient({
   const [activeBundle, setActiveBundle] = useState<JourneyBundle | null>(null);
   const [subTreePath, setSubTreePath] = useState<string[]>([]);
   const [loadingRun, setLoadingRun] = useState(false);
+  const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [journeyError, setJourneyError] = useState<string | null>(null);
   const [syncingTree, setSyncingTree] = useState(false);
 
   const [activeStepIndex, setActiveStepIndex] = useState<number | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
 
+  const [runsPanelCollapsed, setRunsPanelCollapsed] = useState(false);
+  const [activityEntries, setActivityEntries] = useState<ActivityLogEntry[]>([]);
   const [asleepError, setAsleepError] = useState<TenantAsleepBannerState | null>(null);
   const [mfaDrawerOpen, setMfaDrawerOpen] = useState(false);
   const [drawerUserSeed, setDrawerUserSeed] = useState<string | null>(null);
@@ -126,6 +175,7 @@ export function WorkbenchClient({
   const [signingOut, setSigningOut] = useState(false);
 
   const activeRequestRef = useRef(0);
+  const testActivityIdRef = useRef<string | null>(null);
 
   const selectedTenant =
     initialTenants.find((t) => t.id === selectedTenantId) ?? initialTenants[0] ?? null;
@@ -144,8 +194,10 @@ export function WorkbenchClient({
     setActiveBundle(null);
     setSubTreePath([]);
     setJourneyError(null);
+    setLoadingMessage(null);
     setActiveStepIndex(null);
     setSelectedNodeId(null);
+    setActivityEntries([]);
     setAsleepError(null);
   }
 
@@ -156,7 +208,21 @@ export function WorkbenchClient({
     setSearching(true);
     setSearchError(null);
     setAsleepError(null);
+    setLoadingMessage('Loading Demo Sandbox runs & sample failure flow…');
+
+    const entry = makeActivityEntry({
+      tenantName: 'Demo Sandbox (Synthetic)',
+      title: 'Loading Demo Sandbox sample flow',
+      steps: [
+        { id: 'search', label: 'Load 3 synthetic runs', status: 'running' },
+        { id: 'trace', label: 'Reconstruct failure trace', status: 'running' },
+        { id: 'journey', label: 'Load ComplexLoginJourney', status: 'running' },
+      ],
+    });
+    setActivityEntries((prev) => prependActivityEntry(prev, entry));
+
     try {
+      const searchStart = Date.now();
       const res = await fetch(
         `/api/tenants/${encodeURIComponent(demoTenantId)}/runs/search`,
         {
@@ -171,14 +237,142 @@ export function WorkbenchClient({
         window?: { beginTime: string; endTime: string };
       };
       if (reqId !== activeRequestRef.current || !Array.isArray(data.runs)) return;
-      setRuns(data.runs);
+      const searchMs = Date.now() - searchStart;
+      const demoRuns = data.runs;
+      setRuns(demoRuns);
       setSearchWindow(data.window ?? null);
       setHasSearched(true);
+      setActivityEntries((prev) =>
+        updateActivityEntry(prev, entry.id, (cur) => ({
+          ...cur,
+          steps: cur.steps.map((s) =>
+            s.id === 'search'
+              ? { ...s, status: 'success', detail: `${demoRuns.length} runs`, durationMs: searchMs }
+              : s,
+          ),
+        })),
+      );
+
+      const defaultRun = demoRuns[0];
+      if (!defaultRun) {
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'success',
+            durationMs: Date.now() - cur.startedAtMs,
+            steps: cur.steps.filter((s) => s.id === 'search'),
+          })),
+        );
+        return;
+      }
+
+      setSelectedRun(defaultRun);
+      setLoadingRun(true);
+      const demoSources = [...DEFAULT_DEBUG_LOG_SOURCES];
+      const traceUrl = buildTraceUrl(demoTenantId, defaultRun, data.window ?? null, demoSources);
+      const journeyUrl =
+        defaultRun.treeName && defaultRun.treeName !== 'Unknown'
+          ? `/api/tenants/${encodeURIComponent(demoTenantId)}/journeys/${encodeURIComponent(defaultRun.treeName)}`
+          : null;
+
+      const traceStart = Date.now();
+      const journeyStart = Date.now();
+      const tracePromise = fetch(traceUrl).then(async (r) => {
+        const ms = Date.now() - traceStart;
+        const body = (await r.json().catch(() => ({}))) as { trace?: JourneyTrace };
+        if (reqId === activeRequestRef.current) {
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              steps: cur.steps.map((s) =>
+                s.id === 'trace'
+                  ? {
+                      ...s,
+                      status: r.ok && body.trace ? 'success' : 'error',
+                      detail:
+                        r.ok && body.trace
+                          ? `${body.trace.steps.length} steps`
+                          : `HTTP ${r.status}`,
+                      durationMs: ms,
+                    }
+                  : s,
+              ),
+            })),
+          );
+        }
+        return { ok: r.ok, body };
+      });
+
+      const journeyPromise = journeyUrl
+        ? fetch(journeyUrl).then(async (r) => {
+            const ms = Date.now() - journeyStart;
+            const body = (await r.json().catch(() => ({}))) as { journey?: JourneyBundle };
+            if (reqId === activeRequestRef.current) {
+              setActivityEntries((prev) =>
+                updateActivityEntry(prev, entry.id, (cur) => ({
+                  ...cur,
+                  steps: cur.steps.map((s) =>
+                    s.id === 'journey'
+                      ? {
+                          ...s,
+                          status: r.ok && body.journey ? 'success' : 'error',
+                          detail:
+                            r.ok && body.journey
+                              ? `rev ${body.journey.rev}`
+                              : `HTTP ${r.status}`,
+                          durationMs: ms,
+                        }
+                      : s,
+                  ),
+                })),
+              );
+            }
+            return { ok: r.ok, body };
+          })
+        : Promise.resolve(null);
+
+      const [traceResult, journeyResult] = await Promise.all([tracePromise, journeyPromise]);
+      if (reqId !== activeRequestRef.current) return;
+
+      if (traceResult.ok && traceResult.body.trace) {
+        setTrace(traceResult.body.trace);
+        const defaultFocusNode =
+          traceResult.body.trace.run.lastNodeId ??
+          traceResult.body.trace.steps[traceResult.body.trace.steps.length - 1]?.nodeId ??
+          null;
+        setSelectedNodeId(defaultFocusNode);
+      }
+
+      if (journeyResult && journeyResult.ok && journeyResult.body.journey) {
+        setJourney(journeyResult.body.journey);
+        setActiveBundle(journeyResult.body.journey);
+        setSubTreePath([]);
+      }
+
+      setActivityEntries((prev) =>
+        updateActivityEntry(prev, entry.id, (cur) => ({
+          ...cur,
+          status: 'success',
+          detail: `Preloaded ${defaultRun.trackingId} (${defaultRun.treeName})`,
+          durationMs: Date.now() - cur.startedAtMs,
+        })),
+      );
     } catch {
-      // Demo fallback stays manual if request fails
+      if (reqId === activeRequestRef.current) {
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'error',
+            detail: 'Failed to load Demo Sandbox sample flow.',
+            durationMs: Date.now() - cur.startedAtMs,
+          })),
+        );
+      }
     } finally {
       if (reqId === activeRequestRef.current) {
         setSearching(false);
+        setLoadingRun(false);
+        setLoadingMessage(null);
       }
     }
   }, []);
@@ -237,6 +431,28 @@ export function WorkbenchClient({
       setSearchError(null);
       setAsleepError(null);
 
+      const windowLabel = criteria.preset ?? 'custom';
+      const filterDesc = criteria.query.trim()
+        ? `filter "${criteria.query.trim()}"`
+        : 'recent runs';
+      const targetDesc = isDemo ? 'Demo Sandbox' : selectedTenant.fqdn;
+
+      const entry = makeActivityEntry({
+        tenantName: selectedTenant.name,
+        title: isDemo
+          ? 'Searching Demo Sandbox runs'
+          : `Querying ${targetDesc} (/monitoring/logs)`,
+        detail: `${filterDesc} · window ${windowLabel}${criteria.treeName ? ` · tree ${criteria.treeName}` : ''}`,
+        steps: [
+          {
+            id: 'auth-logs',
+            label: isDemo ? 'Filter fixture events' : 'Query am-authentication',
+            status: 'running',
+          },
+        ],
+      });
+      setActivityEntries((prev) => prependActivityEntry(prev, entry));
+
       try {
         const res = await fetch(
           `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/search`,
@@ -258,41 +474,95 @@ export function WorkbenchClient({
           error?: string;
           code?: string;
           httpStatus?: number | null;
+          upstreamStatus?: number | null;
         };
 
         if (reqId !== activeRequestRef.current) return;
 
-        if (res.status === 502 || res.status === 503 || data.code === 'TENANT_ASLEEP') {
-          const msg =
-            data.error ?? 'Tenant appears asleep or warming up (~20 min after spin-up).';
-          setAsleepError({
-            message: msg,
-            httpStatus: data.httpStatus ?? res.status,
-            retryLabel: 'Retry Search',
-            onRetry: () => void handleSearch(criteria),
-          });
-          setSearchError(msg);
-          return;
-        }
+        const elapsedMs = Date.now() - entry.startedAtMs;
 
         if (!res.ok || !Array.isArray(data.runs)) {
-          setSearchError(data.error ?? `Run search failed (HTTP ${res.status}).`);
+          const failure = describeApiFailure({
+            httpStatus: res.status,
+            error: data.error,
+            code: data.code,
+            upstreamStatus: data.upstreamStatus,
+            fqdn: selectedTenant.fqdn,
+          });
+          if (failure.isAsleep) {
+            setAsleepError({
+              message: failure.detail,
+              httpStatus: data.httpStatus ?? failure.displayHttpStatus,
+              retryLabel: 'Retry Search',
+              onRetry: () => void handleSearch(criteria),
+            });
+          }
+          setSearchError(failure.detail);
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              status: failure.status,
+              title: failure.headline,
+              detail: failure.detail,
+              httpStatus: failure.displayHttpStatus,
+              code: data.code,
+              durationMs: elapsedMs,
+              steps: cur.steps.map((s) => ({
+                ...s,
+                status: failure.status,
+                detail: `HTTP ${failure.displayHttpStatus ?? res.status}`,
+                durationMs: elapsedMs,
+              })),
+            })),
+          );
           return;
         }
 
         setRuns(data.runs);
         setSearchWindow(data.window ?? null);
         setHasSearched(true);
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'success',
+            title: `Found ${data.runs!.length} run${data.runs!.length === 1 ? '' : 's'} from ${selectedTenant.name}`,
+            httpStatus: 200,
+            durationMs: elapsedMs,
+            steps: cur.steps.map((s) => ({
+              ...s,
+              status: 'success',
+              detail: `${data.runs!.length} run${data.runs!.length === 1 ? '' : 's'}`,
+              durationMs: elapsedMs,
+            })),
+          })),
+        );
       } catch {
         if (reqId !== activeRequestRef.current) return;
-        setSearchError('Network error while searching PingOne AIC logs.');
+        const elapsedMs = Date.now() - entry.startedAtMs;
+        const netMsg = `Network error reaching Pingy server while querying ${targetDesc}.`;
+        setSearchError(netMsg);
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'error',
+            title: 'Network error during run search',
+            detail: netMsg,
+            durationMs: elapsedMs,
+            steps: cur.steps.map((s) => ({
+              ...s,
+              status: 'error',
+              detail: 'Network error',
+              durationMs: elapsedMs,
+            })),
+          })),
+        );
       } finally {
         if (reqId === activeRequestRef.current) {
           setSearching(false);
         }
       }
     },
-    [selectedTenant, router],
+    [selectedTenant, isDemo, router],
   );
 
   const handleSelectRun = useCallback(
@@ -301,6 +571,11 @@ export function WorkbenchClient({
       const reqId = ++activeRequestRef.current;
       setSelectedRun(run);
       setLoadingRun(true);
+      setLoadingMessage(
+        isDemo
+          ? `Reconstructing ${run.treeName} & Demo Sandbox logs…`
+          : `Fetching logs & journey "${run.treeName}" from ${selectedTenant.fqdn}…`,
+      );
       setJourneyError(null);
       setAsleepError(null);
       setActiveStepIndex(null);
@@ -311,100 +586,255 @@ export function WorkbenchClient({
           ? `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(run.treeName)}`
           : null;
 
-      try {
-        const [traceRes, journeyRes] = await Promise.all([
-          fetch(traceUrl),
-          journeyUrl ? fetch(journeyUrl) : Promise.resolve(null),
-        ]);
+      const sourcesLabel =
+        activeDebugSources.length > 0 ? activeDebugSources.join(', ') : 'steps only';
+      const entry = makeActivityEntry({
+        tenantName: selectedTenant.name,
+        title: `Loading run ${run.trackingId}`,
+        detail: `${run.treeName} · Pass 2 sources: ${sourcesLabel}`,
+        steps: [
+          {
+            id: 'trace',
+            label: `Fetch logs (${sourcesLabel})`,
+            status: 'running',
+          },
+          ...(journeyUrl
+            ? [
+                {
+                  id: 'journey',
+                  label: `Fetch journey "${run.treeName}"`,
+                  status: 'running' as const,
+                },
+              ]
+            : []),
+        ],
+      });
+      setActivityEntries((prev) => prependActivityEntry(prev, entry));
 
-        if (traceRes.status === 401 || journeyRes?.status === 401) {
+      try {
+        const traceStart = Date.now();
+        const journeyStart = Date.now();
+
+        const traceFetch = fetch(traceUrl).then(async (res) => {
+          const ms = Date.now() - traceStart;
+          const body = (await res.json().catch(() => ({}))) as {
+            trace?: JourneyTrace;
+            error?: string;
+            code?: string;
+            httpStatus?: number | null;
+            upstreamStatus?: number | null;
+          };
+          if (reqId === activeRequestRef.current && res.status !== 401) {
+            const ok = res.ok && Boolean(body.trace);
+            const asleep = !ok && isAsleepApiFailure(res.status, body.code);
+            const debugCount = ok
+              ? body.trace!.steps.reduce((sum, s) => sum + s.debugLogs.length, 0)
+              : 0;
+            setActivityEntries((prev) =>
+              updateActivityEntry(prev, entry.id, (cur) => ({
+                ...cur,
+                steps: cur.steps.map((s) =>
+                  s.id === 'trace'
+                    ? {
+                        ...s,
+                        status: ok ? 'success' : asleep ? 'warning' : 'error',
+                        detail: ok
+                          ? `${body.trace!.steps.length} steps, ${debugCount} logs`
+                          : body.code || `HTTP ${body.upstreamStatus ?? res.status}`,
+                        durationMs: ms,
+                        httpStatus: body.upstreamStatus ?? res.status,
+                      }
+                    : s,
+                ),
+              })),
+            );
+          }
+          return { res, body };
+        });
+
+        const journeyFetch = journeyUrl
+          ? fetch(journeyUrl).then(async (res) => {
+              const ms = Date.now() - journeyStart;
+              const body = (await res.json().catch(() => ({}))) as {
+                journey?: JourneyBundle;
+                source?: 'fixture' | 'cache' | 'live';
+                error?: string;
+                code?: string;
+                httpStatus?: number | null;
+                upstreamStatus?: number | null;
+              };
+              if (reqId === activeRequestRef.current && res.status !== 401) {
+                const ok = res.ok && Boolean(body.journey);
+                const asleep = !ok && isAsleepApiFailure(res.status, body.code);
+                const sourceTag =
+                  body.source === 'cache'
+                    ? 'from cache'
+                    : body.source === 'live'
+                      ? 'fetched live from AIC'
+                      : 'fixture';
+                setActivityEntries((prev) =>
+                  updateActivityEntry(prev, entry.id, (cur) => ({
+                    ...cur,
+                    steps: cur.steps.map((s) =>
+                      s.id === 'journey'
+                        ? {
+                            ...s,
+                            status: ok ? 'success' : asleep ? 'warning' : 'error',
+                            detail: ok
+                              ? `${sourceTag}, rev ${body.journey!.rev}`
+                              : body.code || `HTTP ${body.upstreamStatus ?? res.status}`,
+                            durationMs: ms,
+                            httpStatus: body.upstreamStatus ?? res.status,
+                          }
+                        : s,
+                    ),
+                  })),
+                );
+              }
+              return { res, body };
+            })
+          : Promise.resolve(null);
+
+        const [traceResult, journeyResult] = await Promise.all([traceFetch, journeyFetch]);
+
+        if (traceResult.res.status === 401 || journeyResult?.res.status === 401) {
           router.push('/login');
           return;
         }
 
         if (reqId !== activeRequestRef.current) return;
 
-        const traceBody = (await traceRes.json().catch(() => ({}))) as {
-          trace?: JourneyTrace;
-          error?: string;
-          code?: string;
-          httpStatus?: number | null;
-        };
-
-        const journeyBody = journeyRes
-          ? ((await journeyRes.json().catch(() => ({}))) as {
-              journey?: JourneyBundle;
-              error?: string;
-              code?: string;
-              httpStatus?: number | null;
-            })
-          : null;
-
+        const totalMs = Date.now() - entry.startedAtMs;
         const traceAsleep =
-          traceRes.status === 502 ||
-          traceRes.status === 503 ||
-          traceBody.code === 'TENANT_ASLEEP';
+          !traceResult.res.ok && isAsleepApiFailure(traceResult.res.status, traceResult.body.code);
         const journeyAsleep =
-          journeyRes !== null &&
-          (journeyRes.status === 502 ||
-            journeyRes.status === 503 ||
-            journeyBody?.code === 'TENANT_ASLEEP');
+          journeyResult !== null &&
+          !journeyResult.res.ok &&
+          isAsleepApiFailure(journeyResult.res.status, journeyResult.body.code);
 
         if (traceAsleep || journeyAsleep) {
-          const msg =
-            (traceAsleep ? traceBody.error : journeyBody?.error) ??
-            'Tenant appears asleep or warming up (~20 min after spin-up).';
+          const failureSource = traceAsleep ? traceResult : journeyResult!;
+          const failure = describeApiFailure({
+            httpStatus: failureSource.res.status,
+            error: failureSource.body.error,
+            code: failureSource.body.code,
+            upstreamStatus: failureSource.body.upstreamStatus,
+            fqdn: selectedTenant.fqdn,
+          });
           setAsleepError({
-            message: msg,
-            httpStatus:
-              (traceAsleep ? traceBody.httpStatus : journeyBody?.httpStatus) ??
-              (traceAsleep ? traceRes.status : journeyRes?.status ?? 503),
+            message: failure.detail,
+            httpStatus: failureSource.body.httpStatus ?? failure.displayHttpStatus,
             retryLabel: 'Retry Run Load',
             onRetry: () => void handleSelectRun(run),
           });
         }
 
-        if (traceRes.ok && traceBody.trace) {
-          setTrace(traceBody.trace);
+        let traceFailureMsg: string | null = null;
+        if (traceResult.res.ok && traceResult.body.trace) {
+          setTrace(traceResult.body.trace);
           const defaultFocusNode =
-            traceBody.trace.run.lastNodeId ??
-            traceBody.trace.steps[traceBody.trace.steps.length - 1]?.nodeId ??
+            traceResult.body.trace.run.lastNodeId ??
+            traceResult.body.trace.steps[traceResult.body.trace.steps.length - 1]?.nodeId ??
             null;
           setSelectedNodeId(defaultFocusNode);
         } else {
           setTrace(null);
           setSelectedNodeId(null);
+          const failure = describeApiFailure({
+            httpStatus: traceResult.res.status,
+            error: traceResult.body.error,
+            code: traceResult.body.code,
+            upstreamStatus: traceResult.body.upstreamStatus,
+            fqdn: selectedTenant.fqdn,
+          });
+          traceFailureMsg = failure.detail;
           if (!traceAsleep) {
-            setJourneyError(traceBody.error ?? `Failed to load trace (HTTP ${traceRes.status}).`);
+            setJourneyError(failure.detail);
           }
         }
 
-        if (journeyRes && journeyRes.ok && journeyBody?.journey) {
-          setJourney(journeyBody.journey);
-          setActiveBundle(journeyBody.journey);
+        let journeyFailureMsg: string | null = null;
+        if (journeyResult && journeyResult.res.ok && journeyResult.body.journey) {
+          setJourney(journeyResult.body.journey);
+          setActiveBundle(journeyResult.body.journey);
           setSubTreePath([]);
         } else {
           setJourney(null);
           setActiveBundle(null);
           setSubTreePath([]);
           if (!journeyUrl) {
-            setJourneyError('This authentication run did not record a journey treeName.');
-          } else if (journeyRes && !journeyRes.ok && !journeyAsleep) {
-            setJourneyError(
-              journeyBody?.error ?? `Failed to load journey tree "${run.treeName}" (HTTP ${journeyRes.status}).`,
-            );
+            journeyFailureMsg = 'This authentication run did not record a journey treeName.';
+            setJourneyError(journeyFailureMsg);
+          } else if (journeyResult && !journeyResult.res.ok) {
+            const failure = describeApiFailure({
+              httpStatus: journeyResult.res.status,
+              error: journeyResult.body.error,
+              code: journeyResult.body.code,
+              upstreamStatus: journeyResult.body.upstreamStatus,
+              fqdn: selectedTenant.fqdn,
+            });
+            journeyFailureMsg = failure.detail;
+            if (!journeyAsleep) {
+              setJourneyError(failure.detail);
+            }
           }
+        }
+
+        const hasSuccess =
+          Boolean(traceResult.res.ok && traceResult.body.trace) &&
+          (!journeyUrl || Boolean(journeyResult?.res.ok && journeyResult.body.journey));
+
+        if (hasSuccess) {
+          const debugCount = traceResult.body.trace!.steps.reduce(
+            (sum, s) => sum + s.debugLogs.length,
+            0,
+          );
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              status: 'success',
+              title: `Loaded ${run.treeName} (${run.trackingId})`,
+              detail: `${traceResult.body.trace!.steps.length} steps, ${debugCount} correlated debug logs`,
+              httpStatus: 200,
+              durationMs: totalMs,
+            })),
+          );
+        } else {
+          const isWarning = traceAsleep || journeyAsleep;
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              status: isWarning ? 'warning' : 'error',
+              title: isWarning
+                ? 'Tenant appears asleep or warming up (~20m)'
+                : `Failed loading ${run.trackingId}`,
+              detail: traceFailureMsg ?? journeyFailureMsg ?? 'Unable to load run trace or journey.',
+              durationMs: totalMs,
+            })),
+          );
         }
       } catch {
         if (reqId !== activeRequestRef.current) return;
-        setJourneyError('Network error while loading run trace and journey definition.');
+        const totalMs = Date.now() - entry.startedAtMs;
+        const netMsg = 'Network error while loading run trace and journey definition.';
+        setJourneyError(netMsg);
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'error',
+            title: 'Network error loading run',
+            detail: netMsg,
+            durationMs: totalMs,
+          })),
+        );
       } finally {
         if (reqId === activeRequestRef.current) {
           setLoadingRun(false);
+          setLoadingMessage(null);
         }
       }
     },
-    [selectedTenant, searchWindow, activeDebugSources, router],
+    [selectedTenant, isDemo, searchWindow, activeDebugSources, router],
   );
 
   const handleToggleDebugSource = useCallback(
@@ -422,7 +852,25 @@ export function WorkbenchClient({
 
       const reqId = ++activeRequestRef.current;
       setLoadingRun(true);
+      setLoadingMessage(
+        `Re-fetching correlated logs (${nextSources.join(', ') || 'steps only'})…`,
+      );
       setAsleepError(null);
+      const sourcesLabel = nextSources.length > 0 ? nextSources.join(', ') : 'steps only';
+      const entry = makeActivityEntry({
+        tenantName: selectedTenant.name,
+        title: `Re-querying trace logs (${sourcesLabel})`,
+        detail: selectedRun.trackingId,
+        steps: [
+          {
+            id: 'trace-reload',
+            label: `Query ${sourcesLabel}`,
+            status: 'running',
+          },
+        ],
+      });
+      setActivityEntries((prev) => prependActivityEntry(prev, entry));
+
       try {
         const res = await fetch(
           buildTraceUrl(selectedTenant.id, selectedRun, searchWindow, nextSources),
@@ -433,32 +881,86 @@ export function WorkbenchClient({
         }
         if (reqId !== activeRequestRef.current) return;
 
+        const elapsedMs = Date.now() - entry.startedAtMs;
         const body = (await res.json().catch(() => ({}))) as {
           trace?: JourneyTrace;
           error?: string;
           code?: string;
           httpStatus?: number | null;
+          upstreamStatus?: number | null;
         };
 
-        if (res.status === 502 || res.status === 503 || body.code === 'TENANT_ASLEEP') {
-          setAsleepError({
-            message:
-              body.error ?? 'Tenant appears asleep or warming up (~20 min after spin-up).',
-            httpStatus: body.httpStatus ?? res.status,
-            retryLabel: 'Retry Trace Load',
-            onRetry: () => void handleSelectRun(selectedRun),
+        if (!res.ok || !body.trace) {
+          const failure = describeApiFailure({
+            httpStatus: res.status,
+            error: body.error,
+            code: body.code,
+            upstreamStatus: body.upstreamStatus,
+            fqdn: selectedTenant.fqdn,
           });
+          if (failure.isAsleep) {
+            setAsleepError({
+              message: failure.detail,
+              httpStatus: body.httpStatus ?? failure.displayHttpStatus,
+              retryLabel: 'Retry Trace Load',
+              onRetry: () => void handleSelectRun(selectedRun),
+            });
+          }
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              status: failure.status,
+              title: failure.headline,
+              detail: failure.detail,
+              httpStatus: failure.displayHttpStatus,
+              code: body.code,
+              durationMs: elapsedMs,
+              steps: cur.steps.map((s) => ({
+                ...s,
+                status: failure.status,
+                detail: body.code || `HTTP ${failure.displayHttpStatus ?? res.status}`,
+                durationMs: elapsedMs,
+              })),
+            })),
+          );
           return;
         }
 
-        if (res.ok && body.trace) {
-          setTrace(body.trace);
-        }
+        setTrace(body.trace);
+        const debugCount = body.trace.steps.reduce((sum, s) => sum + s.debugLogs.length, 0);
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: 'success',
+            title: `Updated trace (${sourcesLabel})`,
+            detail: `${debugCount} correlated debug logs`,
+            httpStatus: 200,
+            durationMs: elapsedMs,
+            steps: cur.steps.map((s) => ({
+              ...s,
+              status: 'success',
+              detail: `${debugCount} logs`,
+              durationMs: elapsedMs,
+            })),
+          })),
+        );
       } catch {
-        // Keep previously loaded trace if transient reload fails
+        if (reqId === activeRequestRef.current) {
+          const elapsedMs = Date.now() - entry.startedAtMs;
+          setActivityEntries((prev) =>
+            updateActivityEntry(prev, entry.id, (cur) => ({
+              ...cur,
+              status: 'error',
+              title: 'Failed to reload trace logs',
+              detail: 'Network error while re-querying trace logs.',
+              durationMs: elapsedMs,
+            })),
+          );
+        }
       } finally {
         if (reqId === activeRequestRef.current) {
           setLoadingRun(false);
+          setLoadingMessage(null);
         }
       }
     },
@@ -472,6 +974,19 @@ export function WorkbenchClient({
     setSyncingTree(true);
     setJourneyError(null);
     setAsleepError(null);
+    const entry = makeActivityEntry({
+      tenantName: selectedTenant.name,
+      title: `Syncing journey "${treeName}" from ${selectedTenant.fqdn}`,
+      steps: [
+        {
+          id: 'sync',
+          label: 'Fetch live tree, nodes & scripts',
+          status: 'running',
+        },
+      ],
+    });
+    setActivityEntries((prev) => prependActivityEntry(prev, entry));
+
     try {
       const res = await fetch(
         `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(treeName)}/sync`,
@@ -483,38 +998,134 @@ export function WorkbenchClient({
         return;
       }
 
+      const elapsedMs = Date.now() - entry.startedAtMs;
       const data = (await res.json().catch(() => ({}))) as {
         journey?: JourneyBundle;
         error?: string;
         code?: string;
         httpStatus?: number | null;
+        upstreamStatus?: number | null;
       };
 
-      if (res.status === 502 || res.status === 503 || data.code === 'TENANT_ASLEEP') {
-        const msg =
-          data.error ?? 'Tenant appears asleep or warming up (~20 min after spin-up).';
-        setAsleepError({
-          message: msg,
-          httpStatus: data.httpStatus ?? res.status,
-          retryLabel: 'Retry Sync',
-          onRetry: () => void handleSyncTree(treeName),
-        });
-        return;
-      }
-
       if (!res.ok || !data.journey) {
-        setJourneyError(data.error ?? `Unable to sync journey "${treeName}".`);
+        const failure = describeApiFailure({
+          httpStatus: res.status,
+          error: data.error,
+          code: data.code,
+          upstreamStatus: data.upstreamStatus,
+          fqdn: selectedTenant.fqdn,
+        });
+        if (failure.isAsleep) {
+          setAsleepError({
+            message: failure.detail,
+            httpStatus: data.httpStatus ?? failure.displayHttpStatus,
+            retryLabel: 'Retry Sync',
+            onRetry: () => void handleSyncTree(treeName),
+          });
+        } else {
+          setJourneyError(failure.detail);
+        }
+        setActivityEntries((prev) =>
+          updateActivityEntry(prev, entry.id, (cur) => ({
+            ...cur,
+            status: failure.status,
+            title: failure.headline,
+            detail: failure.detail,
+            httpStatus: failure.displayHttpStatus,
+            code: data.code,
+            durationMs: elapsedMs,
+            steps: cur.steps.map((s) => ({
+              ...s,
+              status: failure.status,
+              detail: data.code || `HTTP ${failure.displayHttpStatus ?? res.status}`,
+              durationMs: elapsedMs,
+            })),
+          })),
+        );
         return;
       }
 
       setJourney(data.journey);
       setActiveBundle(data.journey);
       setSubTreePath([]);
+      setActivityEntries((prev) =>
+        updateActivityEntry(prev, entry.id, (cur) => ({
+          ...cur,
+          status: 'success',
+          title: `Synced journey "${treeName}"`,
+          detail: `rev ${data.journey!.rev} · realm ${data.journey!.realm}`,
+          httpStatus: 200,
+          durationMs: elapsedMs,
+          steps: cur.steps.map((s) => ({
+            ...s,
+            status: 'success',
+            detail: `rev ${data.journey!.rev}`,
+            durationMs: elapsedMs,
+          })),
+        })),
+      );
     } catch {
-      setJourneyError('Network error while syncing journey definition from PingOne AIC.');
+      const elapsedMs = Date.now() - entry.startedAtMs;
+      const netMsg = 'Network error while syncing journey definition from PingOne AIC.';
+      setJourneyError(netMsg);
+      setActivityEntries((prev) =>
+        updateActivityEntry(prev, entry.id, (cur) => ({
+          ...cur,
+          status: 'error',
+          title: 'Network error syncing journey',
+          detail: netMsg,
+          durationMs: elapsedMs,
+        })),
+      );
     } finally {
       setSyncingTree(false);
     }
+  }
+
+  function handleTestActivity(event: TenantTestActivityEvent) {
+    if (!selectedTenant) return;
+    if (event.phase === 'start') {
+      const entry = makeActivityEntry({
+        tenantName: selectedTenant.name,
+        title: event.message,
+        steps: [
+          {
+            id: 'ping',
+            label: `GET /am/json/serverinfo/*`,
+            status: 'running',
+          },
+        ],
+      });
+      testActivityIdRef.current = entry.id;
+      setActivityEntries((prev) => prependActivityEntry(prev, entry));
+      return;
+    }
+
+    const activeId = testActivityIdRef.current;
+    if (!activeId) return;
+    const status = event.status ?? 'success';
+    setActivityEntries((prev) =>
+      updateActivityEntry(prev, activeId, (cur) => ({
+        ...cur,
+        status,
+        title:
+          status === 'success'
+            ? `Connected to ${selectedTenant.fqdn}`
+            : status === 'warning'
+              ? `Tenant ${selectedTenant.fqdn} appears asleep or warming up`
+              : `Connection test failed for ${selectedTenant.fqdn}`,
+        detail: event.message,
+        httpStatus: event.httpStatus ?? null,
+        durationMs: event.latencyMs ?? Date.now() - cur.startedAtMs,
+        steps: cur.steps.map((s) => ({
+          ...s,
+          status,
+          detail:
+            typeof event.httpStatus === 'number' ? `HTTP ${event.httpStatus}` : status,
+          durationMs: event.latencyMs ?? Date.now() - cur.startedAtMs,
+        })),
+      })),
+    );
   }
 
   function handleChangeStepIndex(nextIndex: number | null) {
@@ -538,7 +1149,7 @@ export function WorkbenchClient({
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar */}
       <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="mx-auto flex max-w-[1680px] flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
+        <div className="flex w-full flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2.5">
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
@@ -625,35 +1236,74 @@ export function WorkbenchClient({
       </header>
 
       {/* Main Workbench */}
-      <main className="mx-auto max-w-[1680px] space-y-4 px-4 py-4 sm:px-6">
+      <main className="w-full space-y-3 px-4 py-4 sm:px-6">
         <TenantSelector
           tenants={initialTenants}
           selectedTenantId={selectedTenantId}
           onSelectTenant={handleSelectTenant}
           activeDebugSources={activeDebugSources}
           onToggleDebugSource={handleToggleDebugSource}
+          onTestActivity={handleTestActivity}
           asleepError={asleepError}
           onDismissAsleepError={() => setAsleepError(null)}
           onSwitchToDemo={handleSwitchToDemo}
         />
 
+        <ActivityStatusBar
+          entries={activityEntries}
+          tenantName={selectedTenant?.name ?? 'Tenant'}
+          tenantFqdn={selectedTenant?.fqdn}
+          isDemo={isDemo}
+          onClear={() => setActivityEntries([])}
+        />
+
         <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
-          {/* Left Rail: Run Search & Results */}
-          <div className="w-full shrink-0 lg:w-80 xl:w-96 lg:max-h-[calc(100vh-11rem)] lg:sticky lg:top-4">
-            <RunSearchPanel
-              key={selectedTenant?.id ?? 'none'}
-              tenantName={selectedTenant?.name ?? 'Tenant'}
-              isDemo={isDemo}
-              runs={runs}
-              selectedTrackingId={selectedRun?.trackingId ?? null}
-              searching={searching}
-              searchError={searchError}
-              hasSearched={hasSearched}
-              onSearch={handleSearch}
-              onSelectRun={handleSelectRun}
-              onInspectUser={handleInspectUser}
-            />
-          </div>
+          {/* Left Rail: Collapsible Run Search & Results */}
+          {runsPanelCollapsed ? (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white p-2 shadow-xs dark:border-slate-800 dark:bg-slate-900 lg:sticky lg:top-4 lg:w-12 lg:shrink-0 lg:flex-col lg:py-3">
+              <button
+                type="button"
+                onClick={() => setRunsPanelCollapsed(false)}
+                aria-label="Expand Authentication Runs panel"
+                aria-expanded={false}
+                title="Expand Authentication Runs panel"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-700 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+              </button>
+              <span className="text-xs font-medium text-slate-600 dark:text-slate-300 lg:hidden">
+                Authentication Runs ({runs.length})
+              </span>
+              {searching ? (
+                <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              ) : (
+                <span
+                  className="rounded-full bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                  title={`${runs.length} run(s) loaded`}
+                >
+                  {runs.length}
+                </span>
+              )}
+            </div>
+          ) : (
+            <div className="w-full shrink-0 lg:sticky lg:top-4 lg:max-h-[calc(100vh-10rem)] lg:w-80 xl:w-[340px]">
+              <RunSearchPanel
+                key={selectedTenant?.id ?? 'none'}
+                tenantName={selectedTenant?.name ?? 'Tenant'}
+                tenantFqdn={selectedTenant?.fqdn}
+                isDemo={isDemo}
+                runs={runs}
+                selectedTrackingId={selectedRun?.trackingId ?? null}
+                searching={searching}
+                searchError={searchError}
+                hasSearched={hasSearched}
+                onSearch={handleSearch}
+                onSelectRun={handleSelectRun}
+                onInspectUser={handleInspectUser}
+                onCollapse={() => setRunsPanelCollapsed(true)}
+              />
+            </div>
+          )}
 
           {/* Center Workspace: Scrubber + React Flow Canvas + Node Inspector */}
           <div className="min-w-0 flex-1 space-y-4">
@@ -677,6 +1327,7 @@ export function WorkbenchClient({
               canManageTenants={user.role === 'iam_engineer'}
               searching={searching}
               loadingJourney={loadingRun}
+              loadingMessage={loadingMessage}
               journeyError={journeyError}
               syncingTree={syncingTree}
               onSelectNode={(nodeId, bundle) => {

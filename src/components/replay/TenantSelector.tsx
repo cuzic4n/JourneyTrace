@@ -32,12 +32,21 @@ export interface TenantAsleepBannerState {
   onRetry?: () => void;
 }
 
+export interface TenantTestActivityEvent {
+  phase: 'start' | 'done';
+  status?: 'success' | 'warning' | 'error';
+  message: string;
+  httpStatus?: number | null;
+  latencyMs?: number;
+}
+
 interface TenantSelectorProps {
   tenants: SerializedTenant[];
   selectedTenantId: string;
   onSelectTenant: (tenantId: string) => void;
   activeDebugSources?: DebugLogSource[];
   onToggleDebugSource?: (source: DebugLogSource) => void;
+  onTestActivity?: (event: TenantTestActivityEvent) => void;
   asleepError: TenantAsleepBannerState | null;
   onDismissAsleepError?: () => void;
   onSwitchToDemo?: () => void;
@@ -102,6 +111,7 @@ export function TenantSelector({
   onSelectTenant,
   activeDebugSources,
   onToggleDebugSource,
+  onTestActivity,
   asleepError,
   onDismissAsleepError,
   onSwitchToDemo,
@@ -124,6 +134,10 @@ export function TenantSelector({
     }
     setTesting(true);
     setTestFeedback(null);
+    onTestActivity?.({
+      phase: 'start',
+      message: `Testing connectivity to ${selectedTenant.fqdn}`,
+    });
     try {
       const res = await fetch(`/api/tenants/${encodeURIComponent(selectedTenant.id)}/test`, {
         method: 'POST',
@@ -137,37 +151,69 @@ export function TenantSelector({
         error?: string;
       };
 
-      if (res.status === 502 || res.status === 503) {
+      if (res.status === 502 || res.status === 503 || data.status === 'asleep_or_warming') {
+        const msg =
+          data.message ??
+          data.error ??
+          'Tenant appears asleep or warming up (~20 min after spin-up).';
+        const httpStatus = data.httpStatus ?? res.status;
         setTestFeedback({
           status: 'asleep_or_warming',
-          httpStatus: data.httpStatus ?? res.status,
-          message:
-            data.message ??
-            data.error ??
-            'Tenant appears asleep or warming up (~20 min after spin-up).',
+          httpStatus,
+          message: msg,
+        });
+        onTestActivity?.({
+          phase: 'done',
+          status: 'warning',
+          message: msg,
+          httpStatus,
+          latencyMs: data.latencyMs,
         });
         return;
       }
 
       if (!res.ok) {
+        const msg = data.error ?? `Connectivity test failed (HTTP ${res.status}).`;
         setTestFeedback({
           status: 'error',
           httpStatus: res.status,
-          message: data.error ?? `Connectivity test failed (HTTP ${res.status}).`,
+          message: msg,
+        });
+        onTestActivity?.({
+          phase: 'done',
+          status: 'error',
+          message: msg,
+          httpStatus: res.status,
         });
         return;
       }
 
+      const resolvedStatus = data.status ?? (data.reachable ? 'reachable' : 'error');
+      const msg = data.message ?? 'Connectivity check completed.';
       setTestFeedback({
-        status: data.status ?? (data.reachable ? 'reachable' : 'error'),
+        status: resolvedStatus,
         httpStatus: data.httpStatus ?? null,
         latencyMs: data.latencyMs,
-        message: data.message ?? 'Connectivity check completed.',
+        message: msg,
+      });
+      onTestActivity?.({
+        phase: 'done',
+        status: resolvedStatus === 'reachable' ? 'success' : 'error',
+        message: msg,
+        httpStatus: data.httpStatus ?? 200,
+        latencyMs: data.latencyMs,
       });
     } catch {
+      const msg = 'Network error contacting tenant; it may be asleep or warming up (~20m).';
       setTestFeedback({
         status: 'asleep_or_warming',
-        message: 'Network error contacting tenant; it may be asleep or warming up (~20m).',
+        message: msg,
+      });
+      onTestActivity?.({
+        phase: 'done',
+        status: 'warning',
+        message: msg,
+        httpStatus: null,
       });
     } finally {
       setTesting(false);

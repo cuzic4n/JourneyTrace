@@ -54,6 +54,7 @@ interface JourneyCanvasProps {
   canManageTenants?: boolean;
   searching?: boolean;
   loadingJourney: boolean;
+  loadingMessage?: string | null;
   journeyError: string | null;
   syncingTree: boolean;
   onSelectNode: (nodeId: string, activeBundle: JourneyBundle) => void;
@@ -158,7 +159,7 @@ const EDGE_TYPES: EdgeTypes = {
   journeyEdge: JourneyEdgeComponent,
 };
 
-const FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1.15 };
+const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1.15 };
 
 function miniMapNodeColor(node: JourneyFlowNode): string {
   const data = node.data as JourneyNodeData | undefined;
@@ -190,6 +191,7 @@ export function JourneyCanvas({
   canManageTenants,
   searching,
   loadingJourney,
+  loadingMessage,
   journeyError,
   syncingTree,
   onSelectNode,
@@ -271,10 +273,12 @@ export function JourneyCanvas({
 
   if (loadingJourney && !currentBundle) {
     return (
-      <div className="flex h-[500px] items-center justify-center rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex h-[560px] items-center justify-center rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900 lg:h-[calc(100vh-19rem)] lg:min-h-[540px]">
         <div className="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
           <Loader2 className="h-5 w-5 animate-spin text-blue-600" aria-hidden="true" />
-          <span>Loading PingOne AIC journey layout &amp; node configs…</span>
+          <span>
+            {loadingMessage || 'Fetching journey tree & correlated logs from PingOne AIC…'}
+          </span>
         </div>
       </div>
     );
@@ -282,7 +286,7 @@ export function JourneyCanvas({
 
   if (journeyError && !currentBundle) {
     return (
-      <div className="flex h-[500px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50/60 p-6 dark:border-rose-900/70 dark:bg-rose-950/30">
+      <div className="flex h-[560px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50/60 p-6 dark:border-rose-900/70 dark:bg-rose-950/30 lg:h-[calc(100vh-19rem)] lg:min-h-[540px]">
         <div className="max-w-md space-y-3 text-center">
           <AlertCircle className="mx-auto h-7 w-7 text-rose-600 dark:text-rose-400" aria-hidden="true" />
           <h3 className="text-sm font-semibold text-rose-950 dark:text-rose-100">
@@ -308,7 +312,7 @@ export function JourneyCanvas({
     return (
       <section
         aria-label="Journey replay ready state"
-        className="relative flex min-h-[460px] flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-8"
+        className="relative flex min-h-[540px] flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-8"
       >
         <div
           aria-hidden="true"
@@ -319,27 +323,47 @@ export function JourneyCanvas({
           }}
         />
 
-        <div className="relative z-10 mx-auto my-auto max-w-xl space-y-5 text-center">
-          <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-2xs dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200">
-            <span
-              className={`h-2 w-2 rounded-full ${isDemo ? 'bg-violet-500' : 'bg-emerald-500'}`}
-              aria-hidden="true"
-            />
-            <span className="font-mono">{tenantFqdn || tenantName || 'PingOne AIC'}</span>
-            {tenantRealm ? (
-              <span className="text-slate-400 dark:text-slate-500">• realm: {tenantRealm}</span>
+        <div className="relative z-10 mx-auto my-auto max-w-2xl space-y-5 text-center">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-2xs dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200">
+              <span
+                className={`h-2 w-2 rounded-full ${isDemo ? 'bg-violet-500' : 'bg-emerald-500'}`}
+                aria-hidden="true"
+              />
+              <span className="font-mono">{tenantFqdn || tenantName || 'PingOne AIC'}</span>
+              {tenantRealm ? (
+                <span className="text-slate-400 dark:text-slate-500">• realm: {tenantRealm}</span>
+              ) : null}
+            </div>
+            {!isDemo ? (
+              <span className="inline-flex items-center rounded-full border border-blue-200 bg-blue-50/90 px-2.5 py-1 text-[11px] font-medium text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-200">
+                On-Demand Mode · Zero Background Polling
+              </span>
             ) : null}
           </div>
 
           <div className="space-y-2">
             <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-              Ready to Inspect {tenantName || 'PingOne AIC'}
+              Ready to Query {tenantName || 'PingOne AIC'}
             </h3>
             <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              Pull recent authentication runs on demand—or search by username, email,{' '}
-              <code className="font-mono">trackingId</code>, or{' '}
-              <code className="font-mono">transactionId</code>—then click any run to replay the
-              exact PingOne AIC journey layout, node outcomes, scripts, and MFA state.
+              {isDemo ? (
+                <>
+                  Select any synthetic run on the left to replay{' '}
+                  <code className="font-mono">ComplexLoginJourney</code> step by step.
+                </>
+              ) : (
+                <>
+                  Nothing has been fetched from{' '}
+                  <code className="font-mono">{tenantFqdn || tenantName}</code> yet (Pingy never
+                  polls sleeping dev tenants in the background). Click{' '}
+                  <strong>Load Recent Runs from AIC</strong> below—or enter a user,{' '}
+                  <code className="font-mono">trackingId</code>, or{' '}
+                  <code className="font-mono">transactionId</code> on the left and click{' '}
+                  <strong>Search Runs</strong>—to query <code className="font-mono">/monitoring/logs</code>{' '}
+                  and watch live progress in the status bar above.
+                </>
+              )}
             </p>
           </div>
 
@@ -351,9 +375,17 @@ export function JourneyCanvas({
                 disabled={searching}
                 className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
               >
-                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                {searching ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
                 <span>
-                  {searching ? 'Loading recent runs…' : 'Load Recent Runs (Last 24h)'}
+                  {searching
+                    ? 'Contacting PingOne AIC…'
+                    : isDemo
+                      ? 'Load Demo Runs'
+                      : 'Load Recent Runs from AIC (Last 24h)'}
                 </span>
               </button>
             ) : null}
@@ -365,7 +397,7 @@ export function JourneyCanvas({
                 className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
               >
                 <FlaskConical className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-                <span>Try Demo Sandbox</span>
+                <span>Preview Demo Flow</span>
               </button>
             ) : null}
 
@@ -495,7 +527,7 @@ export function JourneyCanvas({
       </div>
 
       {/* React Flow Viewport */}
-      <div className="relative h-[500px] w-full bg-slate-50 dark:bg-slate-950 lg:h-[540px]">
+      <div className="relative h-[560px] w-full bg-slate-50 dark:bg-slate-950 lg:h-[calc(100vh-19rem)] lg:min-h-[540px] lg:max-h-[820px]">
         <InnerTreeNavigationContext.Provider value={handleOpenInnerTree}>
           <ReactFlowProvider>
             <ReactFlow<JourneyFlowNode, JourneyFlowEdge>
@@ -520,6 +552,7 @@ export function JourneyCanvas({
                 pannable={true}
                 zoomable={true}
                 nodeColor={miniMapNodeColor}
+                style={{ width: 148, height: 92 }}
                 className="!rounded-lg !border !border-slate-300 !bg-white/90 dark:!border-slate-700 dark:!bg-slate-900/90"
               />
             </ReactFlow>

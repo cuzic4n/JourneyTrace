@@ -7,6 +7,8 @@ import {
   ChevronDown,
   Clock,
   FlaskConical,
+  Loader2,
+  PanelLeftClose,
   Search,
   Sparkles,
   UserCheck,
@@ -26,6 +28,7 @@ export interface RunSearchCriteria {
 
 interface RunSearchPanelProps {
   tenantName: string;
+  tenantFqdn?: string;
   isDemo: boolean;
   runs: JourneyRunSummary[];
   selectedTrackingId: string | null;
@@ -35,6 +38,7 @@ interface RunSearchPanelProps {
   onSearch: (criteria: RunSearchCriteria) => void;
   onSelectRun: (run: JourneyRunSummary) => void;
   onInspectUser?: (principal: string) => void;
+  onCollapse?: () => void;
 }
 
 const PRESET_OPTIONS: ReadonlyArray<{ value: TimeWindowPreset; label: string }> = [
@@ -90,6 +94,7 @@ function RunStatusBadge({ status }: { status: JourneyRunSummary['status'] }) {
 
 export function RunSearchPanel({
   tenantName,
+  tenantFqdn,
   isDemo,
   runs,
   selectedTrackingId,
@@ -99,6 +104,7 @@ export function RunSearchPanel({
   onSearch,
   onSelectRun,
   onInspectUser,
+  onCollapse,
 }: RunSearchPanelProps) {
   const [query, setQuery] = useState(isDemo ? 'alice' : '');
   const [queryType, setQueryType] = useState<SearchQueryType>('auto');
@@ -169,12 +175,25 @@ export function RunSearchPanel({
     >
       <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Authentication Runs
-          </h2>
-          <span className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
-            {tenantName}
-          </span>
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Authentication Runs
+            </h2>
+            <p className="truncate text-[11px] font-medium text-slate-500 dark:text-slate-400">
+              {tenantName}
+            </p>
+          </div>
+          {onCollapse ? (
+            <button
+              type="button"
+              onClick={onCollapse}
+              aria-label="Collapse Authentication Runs panel"
+              title="Collapse panel to widen canvas"
+              className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-slate-50 text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700 dark:hover:text-slate-100"
+            >
+              <PanelLeftClose className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
         <form onSubmit={handleSubmit} className="mt-3 space-y-2.5" noValidate>
@@ -330,10 +349,14 @@ export function RunSearchPanel({
               disabled={searching}
               className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
             >
-              <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              {searching ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              ) : (
+                <Search className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
               <span>
                 {searching
-                  ? 'Searching logs…'
+                  ? 'Contacting AIC…'
                   : query.trim()
                     ? 'Search Runs'
                     : 'Load Recent Runs'}
@@ -359,7 +382,14 @@ export function RunSearchPanel({
         {runs.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400">
             {searching ? (
-              <p>Fetching authentication and debug log chunks from PingOne AIC…</p>
+              <div className="flex items-center justify-center gap-2 text-blue-700 dark:text-blue-300">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                <span>
+                  Contacting{' '}
+                  <code className="font-mono">{tenantFqdn || tenantName}</code>{' '}
+                  (<code className="font-mono">/monitoring/logs</code>)…
+                </span>
+              </div>
             ) : hasSearched ? (
               <p>No journey runs matched your query and time window.</p>
             ) : isDemo ? (
@@ -374,10 +404,17 @@ export function RunSearchPanel({
                 </p>
               </div>
             ) : (
-              <p>
-                Click <strong>Load Recent Runs</strong> to list recent tenant logins, or filter by
-                username, email, or <code className="font-mono">trackingId</code>.
-              </p>
+              <div className="space-y-1.5">
+                <p className="font-semibold text-slate-700 dark:text-slate-200">
+                  No automatic polling
+                </p>
+                <p>
+                  Click <strong>Load Recent Runs</strong> above (or enter a user, email, or{' '}
+                  <code className="font-mono">trackingId</code> and click{' '}
+                  <strong>Search Runs</strong>) to query{' '}
+                  <code className="font-mono">{tenantFqdn || tenantName}</code>.
+                </p>
+              </div>
             )}
           </div>
         ) : (
