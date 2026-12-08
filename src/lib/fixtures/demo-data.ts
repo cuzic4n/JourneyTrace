@@ -341,15 +341,17 @@ const DEMO_JOURNEY_MAP: Record<string, JourneyBundle> = {
   [MFA_CHOOSER_TREE_NAME]: MFA_CHOOSER_BUNDLE,
 };
 
+const DEMO_ANCHOR_TTL_MS = 5 * 60 * 1000;
 let cachedAnchorMs: number | null = null;
 
 /**
- * Anchors synthetic demo timestamps within the last hour so default `1h`/`24h` searches
- * always include all 3 runs while staying deterministic across consecutive requests.
+ * Anchors synthetic demo timestamps within the last hour (refreshing at most every 5 minutes)
+ * so `1h`/`24h` searches always include all 3 runs while staying deterministic across
+ * back-to-back search and trace lookups.
  */
 export function resolveDemoAnchorMs(): number {
   const now = Date.now();
-  if (cachedAnchorMs === null || Math.abs(now - cachedAnchorMs) > 60 * 60 * 1000) {
+  if (cachedAnchorMs === null || Math.abs(now - cachedAnchorMs) > DEMO_ANCHOR_TTL_MS) {
     cachedAnchorMs = now;
   }
   return cachedAnchorMs;

@@ -68,6 +68,7 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     globalThis.fetch = originalFetch;
     vi.restoreAllMocks();
   });
@@ -519,5 +520,57 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('alice');
 
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('refreshes demo anchor within <= 5 minutes so preset: "1h" still returns all 3 runs after 20 minutes elapse', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-08T12:00:00.000Z'));
+
+    await loginAs('tier2_support', 'tier2@example.com');
+
+    // Initial 1h search primes cachedAnchorMs at 12:00:00Z
+    const initialSearchRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${DEMO_TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'alice', preset: '1h' }),
+      }),
+      { params: Promise.resolve({ id: DEMO_TENANT_ID }) },
+    );
+    expect(initialSearchRes.status).toBe(200);
+    expect((await initialSearchRes.json()).runs).toHaveLength(3);
+
+    // Advance wall clock by 20 minutes: without <= 5m refresh, Run 3 (-47m) would now be -67m and dropped from 1h preset
+    vi.advanceTimersByTime(20 * 60 * 1000);
+
+    const laterSearchRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${DEMO_TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'alice', preset: '1h' }),
+      }),
+      { params: Promise.resolve({ id: DEMO_TENANT_ID }) },
+    );
+    expect(laterSearchRes.status).toBe(200);
+    const laterBody = await laterSearchRes.json();
+    expect(laterBody.runs).toHaveLength(3);
+    expect(laterBody.runs.map((r: { trackingId: string }) => r.trackingId)).toContain(
+      'trk-demo-passkey-success-003',
+    );
+
+    const traceRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${DEMO_TENANT_ID}/runs/trk-demo-passkey-success-003`,
+      ),
+      {
+        params: Promise.resolve({
+          id: DEMO_TENANT_ID,
+          trackingId: 'trk-demo-passkey-success-003',
+        }),
+      },
+    );
+    expect(traceRes.status).toBe(200);
+    const traceBody = await traceRes.json();
+    expect(traceBody.trace.run.status).toBe('success');
   });
 });
