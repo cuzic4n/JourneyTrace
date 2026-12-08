@@ -48,6 +48,8 @@ describe('run tracking ID sync UI', () => {
       />,
     );
 
+    expect(idleHtml).toContain('User, Email, or Transaction ID');
+    expect(idleHtml).not.toContain('value="trackingId"');
     expect(idleHtml).toContain('75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-');
     expect(idleHtml).toContain('>376038</strong>');
     expect(idleHtml).toContain('>375912</strong>');

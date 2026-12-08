@@ -588,4 +588,63 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       status: 'success',
     });
   });
+
+  it('builds accurate CREST filters for Auto-detect UUIDs, wildcards, and browser DevTools transactionIds without IDM calls', async () => {
+    const tenant = await makeTenant();
+    const seenFilters: Array<string | null> = [];
+    let idmCalls = 0;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname.includes('/openidm/')) {
+        idmCalls += 1;
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      if (parsed.pathname === '/monitoring/logs') {
+        seenFilters.push(parsed.searchParams.get('_queryFilter'));
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      return new Response('Unexpected endpoint', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const windowOpts = {
+      beginTime: '2026-12-08T20:00:00.000Z',
+      endTime: '2026-12-08T21:00:00.000Z',
+    };
+
+    // 1. Full trackingId-formatted UUID in Auto-detect searches both trackingIds and transactionId
+    await provider.searchRuns({
+      query: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-387072',
+      queryType: 'auto',
+      ...windowOpts,
+    });
+
+    // 2. Bare UUID or wildcard UUID strips '*' and uses 'sw' prefix matching on both fields
+    await provider.searchRuns({
+      query: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8',
+      queryType: 'auto',
+      ...windowOpts,
+    });
+    await provider.searchRuns({
+      query: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8*',
+      queryType: 'auto',
+      ...windowOpts,
+    });
+
+    // 3. Browser DevTools x-forgerock-transactionid (without '/0') in transactionId mode uses 'sw'
+    await provider.searchRuns({
+      query: '82b7250a-423a-4667-b626-25f1d07fc973-request-2',
+      queryType: 'transactionId',
+      ...windowOpts,
+    });
+
+    expect(idmCalls).toBe(0);
+    expect(seenFilters).toEqual([
+      '(/payload/trackingIds eq "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-387072" or /payload/transactionId sw "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-387072")',
+      '(/payload/trackingIds sw "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8" or /payload/transactionId sw "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8")',
+      '(/payload/trackingIds sw "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8" or /payload/transactionId sw "75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8")',
+      '/payload/transactionId sw "82b7250a-423a-4667-b626-25f1d07fc973-request-2"',
+    ]);
+  });
 });

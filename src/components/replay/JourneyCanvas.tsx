@@ -822,8 +822,7 @@ export function JourneyCanvas({
                   Nothing has been fetched from{' '}
                   <code className="font-mono">{tenantFqdn || tenantName}</code> yet (JourneyTrace never
                   polls sleeping dev tenants in the background). Click{' '}
-                  <strong>Load Recent Runs from AIC</strong> below—or enter a user,{' '}
-                  <code className="font-mono">trackingId</code>, or{' '}
+                  <strong>Load Recent Runs from AIC</strong> below—or enter a user, email, or{' '}
                   <code className="font-mono">transactionId</code> on the left and click{' '}
                   <strong>Search Runs</strong>—to query <code className="font-mono">/monitoring/logs</code>{' '}
                   and watch live progress in the status bar above.

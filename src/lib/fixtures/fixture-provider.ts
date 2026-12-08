@@ -43,17 +43,26 @@ function matchesRunQuery(
   normalizedQuery: string,
   queryType: SearchRunsParams['queryType'] = 'auto',
 ): boolean {
+  const strippedWildcard = normalizedQuery.replace(/\*+$/, '').trim();
+  const hasTrailingWildcard = /\*+$/.test(normalizedQuery) && strippedWildcard.length > 0;
+  const term = hasTrailingWildcard ? strippedWildcard : normalizedQuery;
+
+  const matchesTracking = (id: string) => {
+    const lower = id.toLowerCase();
+    return hasTrailingWildcard ? lower.startsWith(term) : lower === term;
+  };
+  const matchesTransaction = (tx: string) => tx.toLowerCase().startsWith(term);
+
   if (queryType === 'trackingId') {
-    return run.trackingId.toLowerCase() === normalizedQuery;
+    return matchesTracking(run.trackingId);
   }
 
   if (queryType === 'transactionId') {
-    return run.transactionIds.some((tx) => tx.toLowerCase() === normalizedQuery);
+    return run.transactionIds.some(matchesTransaction);
   }
 
   const isAliceMatch =
-    ALICE_USER_IDENTIFIERS.has(normalizedQuery) ||
-    run.principal?.toLowerCase() === normalizedQuery;
+    ALICE_USER_IDENTIFIERS.has(term) || run.principal?.toLowerCase() === term;
 
   if (queryType === 'user') {
     return isAliceMatch;
@@ -61,8 +70,8 @@ function matchesRunQuery(
 
   return (
     isAliceMatch ||
-    run.trackingId.toLowerCase() === normalizedQuery ||
-    run.transactionIds.some((tx) => tx.toLowerCase() === normalizedQuery)
+    matchesTracking(run.trackingId) ||
+    run.transactionIds.some(matchesTransaction)
   );
 }
 

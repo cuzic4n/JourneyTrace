@@ -228,7 +228,7 @@ export function RunSearchPanel({
               htmlFor="run-search-query"
               className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              <span>User, Tracking ID, or Transaction ID</span>
+              <span>User, Email, or Transaction ID</span>
               <span className="text-[11px] font-normal text-slate-400">optional</span>
             </label>
             <div className="relative mt-1">
@@ -268,7 +268,6 @@ export function RunSearchPanel({
                 >
                   <option value="auto">Auto-detect</option>
                   <option value="user">User / Email</option>
-                  <option value="trackingId">Tracking ID</option>
                   <option value="transactionId">Transaction ID</option>
                 </select>
                 <ChevronDown
@@ -442,7 +441,7 @@ export function RunSearchPanel({
                 </p>
                 <p>
                   Click <strong>Load Recent Runs</strong> above (or enter a user, email, or{' '}
-                  <code className="font-mono">trackingId</code> and click{' '}
+                  <code className="font-mono">transactionId</code> and click{' '}
                   <strong>Search Runs</strong>) to query{' '}
                   <code className="font-mono">{tenantFqdn || tenantName}</code>.
                 </p>

@@ -27,7 +27,10 @@ export const MAX_LOG_PAGES = 5;
 export const DEFAULT_LOG_PAGE_SIZE = 1000;
 const TRANSACTION_BATCH_SIZE = 20;
 const DEBUG_WINDOW_PAD_MS = 5 * 60 * 1000;
-const AM_TX_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-\d+$/i;
+const UUID_PREFIX_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?:[-/].*)?$/i;
+const BARE_UUID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 function assertLogCredentials(tenant: TenantWithSecrets): void {
   if (!tenant.logApiKey?.trim() || !tenant.logApiSecret?.trim()) {
@@ -169,21 +172,33 @@ export class AicLogProvider implements LogProvider {
     query: string,
     queryType: SearchRunsParams['queryType'] = 'auto',
   ): Promise<string> {
-    const escaped = escapeCrestFilterValue(query);
+    const strippedWildcard = query.replace(/\*+$/, '').trim();
+    const hasTrailingWildcard = /\*+$/.test(query) && strippedWildcard.length > 0;
+    const normalizedQuery = hasTrailingWildcard ? strippedWildcard : query;
+    const escaped = escapeCrestFilterValue(normalizedQuery);
+    const trackingOp =
+      hasTrailingWildcard || BARE_UUID_RE.test(normalizedQuery) ? 'sw' : 'eq';
 
     if (queryType === 'trackingId') {
-      return `/payload/trackingIds eq "${escaped}"`;
+      return `/payload/trackingIds ${trackingOp} "${escaped}"`;
     }
 
     if (queryType === 'transactionId') {
-      return `/payload/transactionId eq "${escaped}"`;
+      return `/payload/transactionId sw "${escaped}"`;
     }
 
-    if (queryType === 'auto' && !query.includes('@') && AM_TX_ID_RE.test(query)) {
-      return `/payload/transactionId eq "${escaped}"`;
+    if (
+      queryType === 'auto' &&
+      !normalizedQuery.includes('@') &&
+      UUID_PREFIX_RE.test(normalizedQuery)
+    ) {
+      return buildSingleOrGroupFilter([
+        `/payload/trackingIds ${trackingOp} "${escaped}"`,
+        `/payload/transactionId sw "${escaped}"`,
+      ]);
     }
 
-    const resolved = await resolveUser(this.tenant, query);
+    const resolved = await resolveUser(this.tenant, normalizedQuery);
     if (resolved) {
       const identifiers = Array.from(
         new Set([resolved.userName, resolved.id].filter((v) => Boolean(v?.trim()))),
@@ -195,14 +210,14 @@ export class AicLogProvider implements LogProvider {
       }
     }
 
-    if (queryType === 'user' || query.includes('@')) {
+    if (queryType === 'user' || normalizedQuery.includes('@')) {
       return `/payload/principal eq "${escaped}"`;
     }
 
     return buildSingleOrGroupFilter([
       `/payload/principal eq "${escaped}"`,
-      `/payload/trackingIds eq "${escaped}"`,
-      `/payload/transactionId eq "${escaped}"`,
+      `/payload/trackingIds ${hasTrailingWildcard ? 'sw' : 'eq'} "${escaped}"`,
+      `/payload/transactionId sw "${escaped}"`,
     ]);
   }
 
