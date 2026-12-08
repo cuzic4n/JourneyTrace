@@ -4,6 +4,7 @@ import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/logs/correlator'
 import {
   buildReactFlowGraph,
   findSubTreePath,
+  getOutcomeHandleId,
   resolveNodeContextInBundle,
   type JourneyNodeData,
 } from '@/lib/graph/builder';
@@ -60,6 +61,12 @@ describe('buildReactFlowGraph', () => {
         { label: 'error', target: AIC_FAILURE_NODE_ID },
       ]),
     );
+    const scriptNodeOutcomes = (byId.get('node-script-device-risk')?.data as JourneyNodeData)
+      .outcomes;
+    for (const edge of scriptEdges) {
+      expect(edge.sourceHandle).toBe(getOutcomeHandleId(String(edge.label)));
+      expect(scriptNodeOutcomes).toContain(String(edge.label));
+    }
   });
 
   it('labels all connection edges verbatim including parallel outcomes to same target and self-loops', () => {
@@ -174,6 +181,13 @@ describe('buildReactFlowGraph', () => {
       (e) => e.source === 'node-mfa-push-wait' && e.label === 'WAITING',
     );
     expect(waitLoopEdge?.data?.traversed).toBe(true);
+    expect(subNodes.get('node-mfa-push-wait')?.outcomeStates).toEqual({
+      WAITING: 'traversed',
+    });
+
+    // Failed run highlights traversed failed outcome on source node
+    const failRiskNode = failNodes.get('node-script-device-risk');
+    expect(failRiskNode?.outcomeStates).toEqual({ error: 'failed' });
   });
 
   it('respects activeStepIndex when scrubbing forward and backward', async () => {

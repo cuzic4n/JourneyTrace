@@ -24,6 +24,7 @@ import {
   Clock,
   FlaskConical,
   GitBranch,
+  Info,
   Layers,
   Loader2,
   Lock,
@@ -115,13 +116,6 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
     edgePath = `M ${startX} ${startY} C ${startX + 45} ${startY - arcHeight}, ${endX - 45} ${endY - arcHeight}, ${endX} ${endY}`;
     labelX = midX;
     labelY = Math.min(startY, endY) - arcHeight * 0.72;
-  } else if (parallelTotal > 1) {
-    const offset = (parallelIndex - (parallelTotal - 1) / 2) * 44;
-    const midX = (sourceX + targetX) / 2;
-    const midY = (sourceY + targetY) / 2 + offset;
-    edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${midY} ${targetX} ${targetY}`;
-    labelX = midX;
-    labelY = (sourceY + 2 * midY + targetY) / 4;
   } else if (Math.abs(avoidanceOffset) > 1) {
     const midX = (sourceX + targetX) / 2;
     const straightMidY = (sourceY + targetY) / 2;
@@ -129,6 +123,13 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
     edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${controlY} ${targetX} ${targetY}`;
     labelX = midX;
     labelY = straightMidY + avoidanceOffset;
+  } else if (parallelTotal > 1 && !data?.outcome) {
+    const offset = (parallelIndex - (parallelTotal - 1) / 2) * 44;
+    const midX = (sourceX + targetX) / 2;
+    const midY = (sourceY + targetY) / 2 + offset;
+    edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${midY} ${targetX} ${targetY}`;
+    labelX = midX;
+    labelY = (sourceY + 2 * midY + targetY) / 4;
   } else {
     const [bezierPath, bx, by] = getBezierPath({
       sourceX,
@@ -144,11 +145,12 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
   }
 
   const labelStr = typeof label === 'string' && label.length > 0 ? label : null;
+  const showFloatingLabel = Boolean(labelStr && (isSelfLoop || !data?.outcome));
 
   return (
     <>
       <BaseEdge id={id} path={edgePath} markerEnd={markerEnd} style={style} />
-      {labelStr ? (
+      {showFloatingLabel && labelStr ? (
         <EdgeLabelRenderer>
           <div
             style={{
@@ -887,7 +889,7 @@ export function JourneyCanvas({
       className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
     >
       {/* Top breadcrumb + sync + legend bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
         <nav aria-label="Journey tree breadcrumb" className="flex flex-wrap items-center gap-1 text-xs">
           <GitBranch className="mr-1 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
           {breadcrumbs.map((crumb, idx) => {
@@ -959,18 +961,41 @@ export function JourneyCanvas({
           ) : null}
 
           {userRole === 'iam_engineer' && !isDemo && onSyncTree ? (
-            <button
-              type="button"
-              onClick={() => onSyncTree(journey?.treeName ?? currentBundle.treeName)}
-              disabled={syncingTree}
-              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-            >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${syncingTree ? 'animate-spin' : ''}`}
-                aria-hidden="true"
-              />
-              <span>{syncingTree ? 'Syncing…' : 'Sync Tree'}</span>
-            </button>
+            <div className="group relative">
+              <button
+                type="button"
+                onClick={() => onSyncTree(journey?.treeName ?? currentBundle.treeName)}
+                disabled={syncingTree}
+                aria-describedby="sync-tree-tooltip"
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${syncingTree ? 'animate-spin' : ''}`}
+                  aria-hidden="true"
+                />
+                <span>{syncingTree ? 'Syncing…' : 'Sync Tree'}</span>
+                <Info className="h-3 w-3 text-slate-400" aria-hidden="true" />
+              </button>
+
+              <div
+                id="sync-tree-tooltip"
+                role="tooltip"
+                className="pointer-events-none invisible absolute right-0 top-full z-50 mt-1.5 w-72 rounded-lg border border-slate-200 bg-slate-900 p-3 text-left text-[11px] leading-relaxed text-slate-100 opacity-0 shadow-lg transition-all group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100 dark:border-slate-700 dark:bg-slate-800"
+              >
+                <div className="font-semibold text-white">
+                  Refresh Journey from PingOne AIC (Read-Only)
+                </div>
+                <p className="mt-1 text-slate-300">
+                  Re-fetches this journey tree, node configs, script sources, and nested sub-trees
+                  from PingOne AIC to update Pingy&apos;s local cache. Use this after editing a
+                  journey in AIC. Never modifies anything in PingOne AIC.
+                </p>
+                <div className="mt-1.5 border-t border-slate-700/80 pt-1.5 font-mono text-[10px] text-slate-400">
+                  Cached rev {currentBundle.rev}
+                  {currentBundle.syncedAt ? ` • synced ${currentBundle.syncedAt}` : ''}
+                </div>
+              </div>
+            </div>
           ) : null}
         </div>
       </div>

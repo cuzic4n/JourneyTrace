@@ -19,7 +19,12 @@ import {
   Timer,
   XCircle,
 } from 'lucide-react';
-import type { JourneyFlowNode, NodeVisualState } from '@/lib/graph/builder';
+import {
+  getOutcomeHandleId,
+  type JourneyFlowNode,
+  type NodeVisualState,
+  type OutcomeVisualState,
+} from '@/lib/graph/builder';
 import { formatOutcomeLabel } from '@/lib/graph/layout';
 
 export const InnerTreeNavigationContext = createContext<((treeName: string) => void) | null>(null);
@@ -29,6 +34,45 @@ function formatDurationDelta(ms: number): string {
     return `+${Math.round(ms)}ms`;
   }
   return `+${(ms / 1000).toFixed(1)}s`;
+}
+
+function formatNodeStepNumbers(stepNumbers: number[]): string {
+  if (stepNumbers.length === 0) return '';
+  if (stepNumbers.length === 1) return `#${stepNumbers[0]}`;
+  if (stepNumbers.length === 2) return `#${stepNumbers[0]}, #${stepNumbers[1]}`;
+  return `#${stepNumbers[0]}…#${stepNumbers[stepNumbers.length - 1]}`;
+}
+
+function formatNestedStepSummary(stepNumbers: number[]): string {
+  if (stepNumbers.length === 0) return '';
+  if (stepNumbers.length === 1) return `1 step (#${stepNumbers[0]})`;
+  return `${stepNumbers.length} steps (#${stepNumbers[0]}–#${stepNumbers[stepNumbers.length - 1]})`;
+}
+
+function getOutcomeRowTextClass(state: OutcomeVisualState | undefined): string {
+  if (state === 'failed') {
+    return 'font-semibold text-rose-700 dark:text-rose-300';
+  }
+  if (state === 'active') {
+    return 'font-semibold text-blue-700 dark:text-blue-300';
+  }
+  if (state === 'traversed') {
+    return 'font-semibold text-emerald-700 dark:text-emerald-300';
+  }
+  return 'font-medium text-slate-600 dark:text-slate-300';
+}
+
+function getOutcomeHandleClass(state: OutcomeVisualState | undefined): string {
+  if (state === 'failed') {
+    return '!h-2.5 !w-2.5 !border-2 !border-white !bg-rose-600 dark:!border-slate-900';
+  }
+  if (state === 'active') {
+    return '!h-2.5 !w-2.5 !border-2 !border-white !bg-blue-600 dark:!border-slate-900';
+  }
+  if (state === 'traversed') {
+    return '!h-2.5 !w-2.5 !border-2 !border-white !bg-emerald-500 dark:!border-slate-900';
+  }
+  return '!h-2.5 !w-2.5 !border-2 !border-blue-500 !bg-white dark:!border-blue-400 dark:!bg-slate-900';
 }
 
 function getNodeIcon(nodeType: string) {
@@ -202,7 +246,9 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
       </div>
 
       {/* Step / loop / duration badges */}
-      {data.stepNumbers.length > 0 || data.durationMs !== null || data.lastOutcome ? (
+      {data.stepNumbers.length > 0 ||
+      data.durationMs !== null ||
+      (data.lastOutcome && data.outcomes.length === 0) ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
           {data.stepNumbers.length > 0 ? (
             <span
@@ -213,8 +259,9 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
                     ? 'bg-rose-600 text-white'
                     : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
               }`}
+              title={`Steps: ${data.stepNumbers.map((n) => `#${n}`).join(', ')}`}
             >
-              {data.stepNumbers.map((n) => `#${n}`).join(', ')}
+              {formatNodeStepNumbers(data.stepNumbers)}
             </span>
           ) : null}
 
@@ -231,7 +278,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
             </span>
           ) : null}
 
-          {data.lastOutcome ? (
+          {data.lastOutcome && data.outcomes.length === 0 ? (
             <span
               className={`ml-auto max-w-[115px] truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
                 data.hasFailure
@@ -270,12 +317,15 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
       {data.innerTreeName ? (
         <div className="mt-2.5 space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
           <div className="flex items-center justify-between gap-2 text-[10px]">
-            <span className="truncate font-mono font-medium text-slate-600 dark:text-slate-300">
+            <span className="min-w-0 truncate font-mono font-medium text-slate-600 dark:text-slate-300">
               {data.innerTreeName}
             </span>
             {data.nestedStepNumbers.length > 0 ? (
-              <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 font-mono font-semibold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200">
-                #{data.nestedStepNumbers.join(', #')}
+              <span
+                className="max-w-[130px] shrink-0 truncate rounded bg-blue-100 px-1.5 py-0.5 font-mono font-semibold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200"
+                title={`Inner steps: ${data.nestedStepNumbers.map((n) => `#${n}`).join(', ')}`}
+              >
+                {formatNestedStepSummary(data.nestedStepNumbers)}
               </span>
             ) : null}
           </div>
@@ -300,11 +350,40 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
         </div>
       ) : null}
 
-      <Handle
-        type="source"
-        position={Position.Right}
-        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
-      />
+      {/* Per-outcome output handles (PingOne AIC style) */}
+      {data.outcomes.length > 0 ? (
+        <div className="mt-2.5 space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+          {data.outcomes.map((outcome) => {
+            const outcomeState = data.outcomeStates?.[outcome];
+            return (
+              <div
+                key={outcome}
+                className="relative -mr-3 flex min-h-[20px] items-center justify-end pr-4 text-right"
+              >
+                <span
+                  title={outcome}
+                  className={`truncate text-[11px] leading-tight ${getOutcomeRowTextClass(outcomeState)}`}
+                >
+                  {formatOutcomeLabel(outcome)}
+                </span>
+                <Handle
+                  type="source"
+                  id={getOutcomeHandleId(outcome)}
+                  position={Position.Right}
+                  style={{ top: '50%', right: '-5px' }}
+                  className={getOutcomeHandleClass(outcomeState)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      ) : (
+        <Handle
+          type="source"
+          position={Position.Right}
+          className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
+        />
+      )}
     </div>
   );
 });

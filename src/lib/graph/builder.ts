@@ -16,6 +16,12 @@ export interface PageChildSummary {
   nodeType: string;
 }
 
+export type OutcomeVisualState = 'traversed' | 'active' | 'failed';
+
+export function getOutcomeHandleId(outcome: string): string {
+  return `outcome:${outcome}`;
+}
+
 export interface JourneyNodeData extends Record<string, unknown> {
   nodeId: string;
   displayName: string;
@@ -30,6 +36,7 @@ export interface JourneyNodeData extends Record<string, unknown> {
   hasFailure: boolean;
   isCurrentStep: boolean;
   outcomes: string[];
+  outcomeStates?: Record<string, OutcomeVisualState>;
   pageChildren: PageChildSummary[];
   innerTreeName: string | null;
   hasNestedTree: boolean;
@@ -347,6 +354,17 @@ export function buildReactFlowGraph(
     const displayName = extractDisplayName(nodeId, nodeType, treeMeta, nodeConfig);
     const connections = extractConnections(treeMeta);
     const outcomes = Object.keys(connections);
+    const outcomeStates: Record<string, OutcomeVisualState> = {};
+    for (const [outcomeKey, targetId] of Object.entries(connections)) {
+      const edgeStats = traversedEdges.get(`edge:${nodeId}:${outcomeKey}->${targetId}`);
+      if (edgeStats && edgeStats.stepNumbers.length > 0) {
+        outcomeStates[outcomeKey] = edgeStats.isFailure
+          ? 'failed'
+          : edgeStats.isActive
+            ? 'active'
+            : 'traversed';
+      }
+    }
     const pageChildren =
       nodeType === 'PageNode' ? extractPageChildren(nodeConfig, nodesJson) : [];
 
@@ -406,6 +424,7 @@ export function buildReactFlowGraph(
         hasFailure,
         isCurrentStep,
         outcomes,
+        outcomeStates,
         pageChildren,
         innerTreeName,
         hasNestedTree,
@@ -498,6 +517,7 @@ export function buildReactFlowGraph(
       id: edge.id,
       type: 'journeyEdge',
       source: edge.source,
+      ...(edge.outcome !== null ? { sourceHandle: getOutcomeHandleId(edge.outcome) } : {}),
       target: edge.target,
       ...(edge.label !== undefined ? { label: edge.label } : {}),
       animated: edge.isActive || (edge.traversed && activeStep === null && isSelfLoop),

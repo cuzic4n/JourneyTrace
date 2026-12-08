@@ -3,10 +3,12 @@ import type { JourneyFlowNode } from './builder';
 const STATIC_NODE_WIDTH = 140;
 const STATIC_NODE_HEIGHT = 46;
 const CARD_NODE_WIDTH = 252;
-const CARD_BASE_HEIGHT = 104;
+const CARD_BASE_HEIGHT = 96;
 const CARD_PAGE_HEADER_HEIGHT = 26;
 const CARD_PAGE_CHILD_ROW_HEIGHT = 26;
 const CARD_INNER_TREE_HEIGHT = 58;
+const CARD_OUTCOMES_HEADER_HEIGHT = 16;
+const CARD_OUTCOME_ROW_HEIGHT = 22;
 
 const LAYOUT_SCALE_X = 1.5;
 const LAYOUT_SCALE_Y = 1.45;
@@ -42,6 +44,9 @@ export function estimateNodeDimensions(node: JourneyFlowNode): { width: number; 
   }
   if (data.innerTreeName) {
     height += CARD_INNER_TREE_HEIGHT;
+  }
+  if (data.outcomes.length > 0) {
+    height += CARD_OUTCOMES_HEADER_HEIGHT + data.outcomes.length * CARD_OUTCOME_ROW_HEIGHT;
   }
 
   return { width: CARD_NODE_WIDTH, height };
