@@ -1,7 +1,7 @@
 'use client';
 
 import type { ReactNode } from 'react';
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -134,11 +134,48 @@ export function WorkbenchClient({
     setAsleepError(null);
   }
 
+  const hasAutoLoadedDemoRef = useRef(false);
+
+  const handleLoadDemoInitial = useCallback(async (demoTenantId: string) => {
+    const reqId = ++activeRequestRef.current;
+    setSearching(true);
+    setSearchError(null);
+    setAsleepError(null);
+    try {
+      const res = await fetch(
+        `/api/tenants/${encodeURIComponent(demoTenantId)}/runs/search`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ query: 'alice', queryType: 'auto', preset: '1h' }),
+        },
+      );
+      if (reqId !== activeRequestRef.current || !res.ok) return;
+      const data = (await res.json().catch(() => ({}))) as {
+        runs?: JourneyRunSummary[];
+        window?: { beginTime: string; endTime: string };
+      };
+      if (reqId !== activeRequestRef.current || !Array.isArray(data.runs)) return;
+      setRuns(data.runs);
+      setSearchWindow(data.window ?? null);
+      setHasSearched(true);
+    } catch {
+      // Demo fallback stays manual if request fails
+    } finally {
+      if (reqId === activeRequestRef.current) {
+        setSearching(false);
+      }
+    }
+  }, []);
+
   function handleSelectTenant(nextTenantId: string) {
     if (nextTenantId === selectedTenantId) return;
     resetRunState();
     setSelectedTenantId(nextTenantId);
     setDrawerUserSeed(null);
+    if (nextTenantId === DEMO_TENANT_ID) {
+      void handleLoadDemoInitial(nextTenantId);
+    }
   }
 
   function handleSwitchToDemo() {
@@ -147,6 +184,22 @@ export function WorkbenchClient({
       handleSelectTenant(demo.id);
     }
   }
+
+  useEffect(() => {
+    if (hasAutoLoadedDemoRef.current) return;
+    if (selectedTenant?.id === DEMO_TENANT_ID && runs.length === 0 && !hasSearched) {
+      let cancelled = false;
+      void Promise.resolve().then(() => {
+        if (!cancelled && !hasAutoLoadedDemoRef.current) {
+          hasAutoLoadedDemoRef.current = true;
+          void handleLoadDemoInitial(DEMO_TENANT_ID);
+        }
+      });
+      return () => {
+        cancelled = true;
+      };
+    }
+  }, [selectedTenant?.id, runs.length, hasSearched, handleLoadDemoInitial]);
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -542,6 +595,11 @@ export function WorkbenchClient({
               subTreePath={subTreePath}
               userRole={user.role}
               isDemo={isDemo}
+              tenantName={selectedTenant?.name}
+              tenantFqdn={selectedTenant?.fqdn}
+              tenantRealm={selectedTenant?.realm}
+              canManageTenants={user.role === 'iam_engineer'}
+              searching={searching}
               loadingJourney={loadingRun}
               journeyError={journeyError}
               syncingTree={syncingTree}
@@ -556,30 +614,38 @@ export function WorkbenchClient({
               }}
               onSyncTree={handleSyncTree}
               onRetryJourney={selectedRun ? () => void handleSelectRun(selectedRun) : undefined}
+              onLoadRecentRuns={
+                selectedTenant
+                  ? () => void handleSearch({ query: '', queryType: 'auto', preset: '24h' })
+                  : undefined
+              }
+              onSwitchToDemo={!isDemo ? handleSwitchToDemo : undefined}
             />
 
-            <NodeInspector
-              rootBundle={journey}
-              activeBundle={activeBundle ?? journey}
-              trace={trace}
-              selectedNodeId={selectedNodeId}
-              activeStepIndex={activeStepIndex}
-              userRole={user.role}
-              onOpenInnerTree={(treeName) => {
-                if (!journey) return;
-                const nextPath = findSubTreePath(journey, treeName);
-                if (!nextPath) return;
-                let cursor: JourneyBundle | undefined = journey;
-                for (const segment of nextPath) {
-                  cursor = cursor?.nestedTrees?.[segment];
-                }
-                if (cursor) {
-                  setSubTreePath(nextPath);
-                  setActiveBundle(cursor);
-                  setSelectedNodeId(null);
-                }
-              }}
-            />
+            {journey || trace ? (
+              <NodeInspector
+                rootBundle={journey}
+                activeBundle={activeBundle ?? journey}
+                trace={trace}
+                selectedNodeId={selectedNodeId}
+                activeStepIndex={activeStepIndex}
+                userRole={user.role}
+                onOpenInnerTree={(treeName) => {
+                  if (!journey) return;
+                  const nextPath = findSubTreePath(journey, treeName);
+                  if (!nextPath) return;
+                  let cursor: JourneyBundle | undefined = journey;
+                  for (const segment of nextPath) {
+                    cursor = cursor?.nestedTrees?.[segment];
+                  }
+                  if (cursor) {
+                    setSubTreePath(nextPath);
+                    setActiveBundle(cursor);
+                    setSelectedNodeId(null);
+                  }
+                }}
+              />
+            ) : null}
           </div>
 
           {/* Right Collapsible AI Debugger Panel Slot */}

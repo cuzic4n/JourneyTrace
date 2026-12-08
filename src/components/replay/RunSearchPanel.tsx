@@ -4,6 +4,7 @@ import { useState, type FormEvent } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FlaskConical,
   Search,
@@ -112,10 +113,6 @@ export function RunSearchPanel({
     setValidationError(null);
 
     const trimmedQuery = query.trim();
-    if (!trimmedQuery) {
-      setValidationError('Enter a username, email, trackingId, or transactionId.');
-      return;
-    }
 
     if (windowMode === 'custom') {
       const beginMs = Date.parse(beginLocal);
@@ -184,9 +181,10 @@ export function RunSearchPanel({
           <div>
             <label
               htmlFor="run-search-query"
-              className="block text-xs font-medium text-slate-700 dark:text-slate-300"
+              className="flex items-center justify-between text-xs font-medium text-slate-700 dark:text-slate-300"
             >
-              User, Tracking ID, or Transaction ID
+              <span>User, Tracking ID, or Transaction ID</span>
+              <span className="text-[11px] font-normal text-slate-400">optional</span>
             </label>
             <div className="relative mt-1">
               <Search
@@ -198,7 +196,11 @@ export function RunSearchPanel({
                 type="search"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder={isDemo ? 'alice, alice@example.com, or trk-...' : 'alice@example.com or trackingId'}
+                placeholder={
+                  isDemo
+                    ? 'Leave blank for all runs, or type alice'
+                    : 'Leave blank for recent runs, or enter user / ID'
+                }
                 className="min-h-9 w-full rounded-lg border border-slate-300 bg-slate-50 py-1.5 pl-8 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
               />
             </div>
@@ -212,17 +214,23 @@ export function RunSearchPanel({
               >
                 Lookup Mode
               </label>
-              <select
-                id="run-search-type"
-                value={queryType}
-                onChange={(e) => setQueryType(e.target.value as SearchQueryType)}
-                className="mt-1 min-h-8 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                <option value="auto">Auto-detect</option>
-                <option value="user">User / Email</option>
-                <option value="trackingId">Tracking ID</option>
-                <option value="transactionId">Transaction ID</option>
-              </select>
+              <div className="relative mt-1">
+                <select
+                  id="run-search-type"
+                  value={queryType}
+                  onChange={(e) => setQueryType(e.target.value as SearchQueryType)}
+                  className="min-h-8 w-full appearance-none rounded-lg border border-slate-300 bg-slate-50 py-1 pl-2.5 pr-7 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  <option value="auto">Auto-detect</option>
+                  <option value="user">User / Email</option>
+                  <option value="trackingId">Tracking ID</option>
+                  <option value="transactionId">Transaction ID</option>
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
 
             <div>
@@ -232,19 +240,25 @@ export function RunSearchPanel({
               >
                 Time Window
               </label>
-              <select
-                id="run-search-window"
-                value={windowMode}
-                onChange={(e) => setWindowMode(e.target.value as TimeWindowPreset | 'custom')}
-                className="mt-1 min-h-8 w-full rounded-lg border border-slate-300 bg-slate-50 px-2 py-1 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              >
-                {PRESET_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-                <option value="custom">Custom (max 7d)</option>
-              </select>
+              <div className="relative mt-1">
+                <select
+                  id="run-search-window"
+                  value={windowMode}
+                  onChange={(e) => setWindowMode(e.target.value as TimeWindowPreset | 'custom')}
+                  className="min-h-8 w-full appearance-none rounded-lg border border-slate-300 bg-slate-50 py-1 pl-2.5 pr-7 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                >
+                  {PRESET_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  <option value="custom">Custom (max 7d)</option>
+                </select>
+                <ChevronDown
+                  className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                  aria-hidden="true"
+                />
+              </div>
             </div>
           </div>
 
@@ -295,7 +309,7 @@ export function RunSearchPanel({
               type="text"
               value={treeFilter}
               onChange={(e) => setTreeFilter(e.target.value)}
-              placeholder="e.g. ComplexLoginJourney"
+              placeholder={isDemo ? 'e.g. ComplexLoginJourney' : 'e.g. Login, Registration, ResetPassword'}
               className="mt-1 min-h-8 w-full rounded-lg border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 dark:placeholder:text-slate-500"
             />
           </div>
@@ -317,7 +331,13 @@ export function RunSearchPanel({
               className="inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
             >
               <Search className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{searching ? 'Searching logs…' : 'Search Runs'}</span>
+              <span>
+                {searching
+                  ? 'Searching logs…'
+                  : query.trim()
+                    ? 'Search Runs'
+                    : 'Load Recent Runs'}
+              </span>
             </button>
 
             {isDemo ? (
@@ -355,9 +375,8 @@ export function RunSearchPanel({
               </div>
             ) : (
               <p>
-                Search by username, email, <code className="font-mono">trackingId</code>, or{' '}
-                <code className="font-mono">transactionId</code> to inspect recent authentication
-                attempts.
+                Click <strong>Load Recent Runs</strong> to list recent tenant logins, or filter by
+                username, email, or <code className="font-mono">trackingId</code>.
               </p>
             )}
           </div>

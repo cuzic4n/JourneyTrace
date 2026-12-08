@@ -5,12 +5,12 @@ import {
   Activity,
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
   Clock,
   FlaskConical,
   Moon,
   PauseCircle,
   RefreshCw,
-  Server,
 } from 'lucide-react';
 import { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID } from '@/lib/aic/constants';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
@@ -53,8 +53,20 @@ export function ScheduleStatusBadge({ evaluation }: { evaluation: TenantSchedule
     paused:
       'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300',
     unscheduled:
-      'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-300',
+      'border-slate-200 bg-slate-50 text-slate-700 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-200',
   };
+
+  if (evaluation.status === 'unscheduled') {
+    return (
+      <span
+        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles.unscheduled}`}
+        title={evaluation.detail}
+      >
+        <span className="h-2 w-2 shrink-0 rounded-full bg-emerald-500" aria-hidden="true" />
+        <span>{evaluation.label}</span>
+      </span>
+    );
+  }
 
   const Icon =
     evaluation.status === 'active'
@@ -63,9 +75,7 @@ export function ScheduleStatusBadge({ evaluation }: { evaluation: TenantSchedule
         ? Clock
         : evaluation.status === 'scheduled_asleep'
           ? Moon
-          : evaluation.status === 'paused'
-            ? PauseCircle
-            : Server;
+          : PauseCircle;
 
   return (
     <span
@@ -188,18 +198,24 @@ export function TenantSelector({
           >
             AIC Tenant
           </label>
-          <select
-            id="workbench-tenant-select"
-            value={selectedTenant?.id ?? ''}
-            onChange={(e) => handleSelectChange(e.target.value)}
-            className="min-h-9 min-w-[220px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-          >
-            {tenants.map((tenant) => (
-              <option key={tenant.id} value={tenant.id}>
-                {tenant.name} ({tenant.realm})
-              </option>
-            ))}
-          </select>
+          <div className="relative">
+            <select
+              id="workbench-tenant-select"
+              value={selectedTenant?.id ?? ''}
+              onChange={(e) => handleSelectChange(e.target.value)}
+              className="min-h-9 min-w-[220px] appearance-none rounded-lg border border-slate-300 bg-slate-50 py-1.5 pl-3 pr-8 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+            >
+              {tenants.map((tenant) => (
+                <option key={tenant.id} value={tenant.id}>
+                  {tenant.name} ({tenant.realm})
+                </option>
+              ))}
+            </select>
+            <ChevronDown
+              className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+              aria-hidden="true"
+            />
+          </div>
         </div>
 
         {selectedTenant ? (

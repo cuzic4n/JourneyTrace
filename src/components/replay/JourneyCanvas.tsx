@@ -3,6 +3,7 @@
 import '@xyflow/react/dist/style.css';
 
 import { memo, useMemo, useState } from 'react';
+import Link from 'next/link';
 import {
   Background,
   BaseEdge,
@@ -19,10 +20,14 @@ import {
 import {
   AlertCircle,
   ChevronRight,
+  FlaskConical,
   GitBranch,
   Layers,
   Loader2,
+  Play,
   RefreshCw,
+  Settings,
+  Sparkles,
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
@@ -43,6 +48,11 @@ interface JourneyCanvasProps {
   subTreePath?: string[];
   userRole: UserRole;
   isDemo: boolean;
+  tenantName?: string;
+  tenantFqdn?: string;
+  tenantRealm?: string;
+  canManageTenants?: boolean;
+  searching?: boolean;
   loadingJourney: boolean;
   journeyError: string | null;
   syncingTree: boolean;
@@ -51,6 +61,8 @@ interface JourneyCanvasProps {
   onSubTreePathChange?: (nextPath: string[], activeBundle: JourneyBundle) => void;
   onSyncTree?: (treeName: string) => void;
   onRetryJourney?: () => void;
+  onLoadRecentRuns?: () => void;
+  onSwitchToDemo?: () => void;
 }
 
 const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
@@ -172,6 +184,11 @@ export function JourneyCanvas({
   subTreePath,
   userRole,
   isDemo,
+  tenantName,
+  tenantFqdn,
+  tenantRealm,
+  canManageTenants,
+  searching,
   loadingJourney,
   journeyError,
   syncingTree,
@@ -180,6 +197,8 @@ export function JourneyCanvas({
   onSubTreePathChange,
   onSyncTree,
   onRetryJourney,
+  onLoadRecentRuns,
+  onSwitchToDemo,
 }: JourneyCanvasProps) {
   const [stackState, setStackState] = useState<{ rootKey: string; path: string[] }>({
     rootKey: '',
@@ -287,21 +306,112 @@ export function JourneyCanvas({
 
   if (!currentBundle) {
     return (
-      <div className="flex h-[500px] items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white/80 p-8 text-center dark:border-slate-800 dark:bg-slate-900/60">
-        <div className="max-w-md space-y-2.5">
-          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-blue-300">
-            <Layers className="h-5 w-5" aria-hidden="true" />
+      <section
+        aria-label="Journey replay ready state"
+        className="relative flex min-h-[460px] flex-col justify-between overflow-hidden rounded-xl border border-slate-200 bg-white p-6 shadow-xs dark:border-slate-800 dark:bg-slate-900 sm:p-8"
+      >
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 opacity-60 dark:opacity-30"
+          style={{
+            backgroundImage: 'radial-gradient(circle, #cbd5e1 1px, transparent 1px)',
+            backgroundSize: '20px 20px',
+          }}
+        />
+
+        <div className="relative z-10 mx-auto my-auto max-w-xl space-y-5 text-center">
+          <div className="inline-flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50/95 px-3 py-1 text-xs font-medium text-slate-700 shadow-2xs dark:border-slate-700 dark:bg-slate-800/90 dark:text-slate-200">
+            <span
+              className={`h-2 w-2 rounded-full ${isDemo ? 'bg-violet-500' : 'bg-emerald-500'}`}
+              aria-hidden="true"
+            />
+            <span className="font-mono">{tenantFqdn || tenantName || 'PingOne AIC'}</span>
+            {tenantRealm ? (
+              <span className="text-slate-400 dark:text-slate-500">• realm: {tenantRealm}</span>
+            ) : null}
           </div>
-          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Select an Authentication Run to Replay
-          </h3>
-          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-            Search by username, email, <code className="font-mono">trackingId</code>, or{' '}
-            <code className="font-mono">transactionId</code> in the left panel, then click any run
-            to render the exact PingOne AIC journey layout with step-by-step trace highlighting.
-          </p>
+
+          <div className="space-y-2">
+            <h3 className="text-lg font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Ready to Inspect {tenantName || 'PingOne AIC'}
+            </h3>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              Pull recent authentication runs on demand—or search by username, email,{' '}
+              <code className="font-mono">trackingId</code>, or{' '}
+              <code className="font-mono">transactionId</code>—then click any run to replay the
+              exact PingOne AIC journey layout, node outcomes, scripts, and MFA state.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5">
+            {onLoadRecentRuns ? (
+              <button
+                type="button"
+                onClick={onLoadRecentRuns}
+                disabled={searching}
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {searching ? 'Loading recent runs…' : 'Load Recent Runs (Last 24h)'}
+                </span>
+              </button>
+            ) : null}
+
+            {!isDemo && onSwitchToDemo ? (
+              <button
+                type="button"
+                onClick={onSwitchToDemo}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <FlaskConical className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+                <span>Try Demo Sandbox</span>
+              </button>
+            ) : null}
+
+            {canManageTenants ? (
+              <Link
+                href="/settings/tenants"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 shadow-2xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <Settings className="h-3.5 w-3.5 text-slate-500" aria-hidden="true" />
+                <span>Tenant Settings</span>
+              </Link>
+            ) : null}
+          </div>
         </div>
-      </div>
+
+        <div className="relative z-10 mt-6 grid grid-cols-1 gap-2.5 border-t border-slate-200/80 pt-4 text-left dark:border-slate-800 sm:grid-cols-3">
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+              <Layers className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <span>1. Two-Pass Log Pull</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Correlates <code className="font-mono">am-authentication</code> &amp;{' '}
+              <code className="font-mono">am-everything</code> without storing tenant logs.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+              <GitBranch className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              <span>2. Exact AIC Layout</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Replays real node coordinates, outcomes, retries, and inner journeys step by step.
+            </p>
+          </div>
+          <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
+            <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
+              <Sparkles className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
+              <span>3. MFA &amp; AI Triage</span>
+            </div>
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Checks live WebAuthn/OATH/Push devices and explains script or flow failures.
+            </p>
+          </div>
+        </div>
+      </section>
     );
   }
 

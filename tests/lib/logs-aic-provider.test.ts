@@ -334,4 +334,64 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       }),
     ).rejects.toSatisfy((err: unknown) => err instanceof HttpRequestError && err.status === 404);
   });
+
+  it('supports blank query recent-runs discovery by omitting _queryFilter and defaulting limit to 50', async () => {
+    const tenant = await makeTenant();
+    const seenUrls: URL[] = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        seenUrls.push(parsed);
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-07T08:00:00.000Z',
+                type: 'application/json',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-recent-1',
+                  trackingIds: ['trk-recent-1'],
+                  principal: 'bob@example.com',
+                  result: 'SUCCESSFUL',
+                  entries: [
+                    {
+                      info: {
+                        treeName: 'Login',
+                        nodeId: '70e691a5-1e33-4ac3-a356-e7b6d60d92e0',
+                        displayName: 'Success',
+                        nodeType: 'SuccessNode',
+                        nodeOutcome: 'SUCCESSFUL',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Unexpected endpoint', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const runs = await provider.searchRuns({
+      query: '   ',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+    });
+
+    expect(seenUrls).toHaveLength(1);
+    expect(seenUrls[0].searchParams.get('_queryFilter')).toBeNull();
+    expect(runs).toHaveLength(1);
+    expect(runs[0]).toMatchObject({
+      trackingId: 'trk-recent-1',
+      treeName: 'Login',
+      principal: 'bob@example.com',
+      status: 'success',
+    });
+  });
 });

@@ -126,7 +126,8 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
     ).toEqual([]);
 
     expect(await provider.searchRuns({ query: 'nobody@example.com' })).toEqual([]);
-    await expect(provider.searchRuns({ query: '   ' })).rejects.toBeInstanceOf(HttpRequestError);
+    const allRuns = await provider.searchRuns({ query: '   ' });
+    expect(allRuns).toHaveLength(3);
   });
 
   it('FixtureLogProvider.getRunTrace enforces tier2_support redaction vs iam_engineer full logs and aligns 1-to-1 with tree nodeIds', async () => {

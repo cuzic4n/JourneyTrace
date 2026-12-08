@@ -15,7 +15,7 @@ import {
 export const dynamic = 'force-dynamic';
 
 const searchRunsBodySchema = z.object({
-  query: z.string().trim().min(1, 'Search query is required').max(256),
+  query: z.string().trim().max(256).optional().default(''),
   queryType: z.enum(['auto', 'user', 'trackingId', 'transactionId']).optional().default('auto'),
   beginTime: z.string().trim().optional(),
   endTime: z.string().trim().optional(),
@@ -62,7 +62,7 @@ export async function POST(request: Request, context: RouteContext) {
       beginTime: window.beginTime,
       endTime: window.endTime,
       treeName: parsed.treeName || undefined,
-      limit: parsed.limit,
+      limit: parsed.limit ?? (parsed.query ? undefined : 50),
     });
 
     const looksLikePiiOrFreeText = parsed.query.includes('@') || /\s/.test(parsed.query);
@@ -70,9 +70,11 @@ export async function POST(request: Request, context: RouteContext) {
       actor,
       tenantId: auditTenantId,
       action: 'runs.search',
-      ...(parsed.queryType === 'trackingId' && !looksLikePiiOrFreeText
-        ? { trackingId: parsed.query }
-        : { targetIdentifier: parsed.query }),
+      ...(parsed.query
+        ? parsed.queryType === 'trackingId' && !looksLikePiiOrFreeText
+          ? { trackingId: parsed.query }
+          : { targetIdentifier: parsed.query }
+        : {}),
       treeName: parsed.treeName || undefined,
     });
 

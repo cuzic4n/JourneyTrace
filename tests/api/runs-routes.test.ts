@@ -421,4 +421,67 @@ describe('Run search & trace API routes', () => {
     });
     expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('alice');
   });
+
+  it('allows blank query recent-runs search and logs non-PII null targetHash/trackingId', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+    const seenUrls: URL[] = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        seenUrls.push(parsed);
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-07T08:00:00.000Z',
+                type: 'application/json',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-openam-1',
+                  trackingIds: ['trk-openam-1'],
+                  principal: 'chico',
+                  result: 'SUCCESSFUL',
+                  entries: [
+                    {
+                      info: {
+                        treeName: 'Login',
+                        nodeId: '70e691a5-1e33-4ac3-a356-e7b6d60d92e0',
+                        displayName: 'Success',
+                        nodeType: 'SuccessNode',
+                        nodeOutcome: 'SUCCESSFUL',
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const res = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '', preset: '24h' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { runs: Array<{ trackingId: string }> };
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0].trackingId).toBe('trk-openam-1');
+    expect(seenUrls[0].searchParams.get('_queryFilter')).toBeNull();
+    expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
+      action: 'runs.search',
+      target_hash: null,
+      tracking_id: null,
+    });
+  });
 });

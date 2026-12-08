@@ -45,21 +45,25 @@ async function queryMonitoringLogs(
   tenant: TenantWithSecrets,
   source: 'am-authentication' | 'am-everything',
   chunk: TimeWindowChunk,
-  queryFilter: string,
+  queryFilter?: string,
+  maxPages = MAX_LOG_PAGES,
 ): Promise<RawAicLogEvent[]> {
   assertLogCredentials(tenant);
 
   const collected: RawAicLogEvent[] = [];
   let cookie = '';
+  const trimmedFilter = queryFilter?.trim();
 
-  for (let page = 0; page < MAX_LOG_PAGES; page++) {
+  for (let page = 0; page < maxPages; page++) {
     const params = new URLSearchParams({
       source,
       beginTime: chunk.beginTime,
       endTime: chunk.endTime,
-      _queryFilter: queryFilter,
       _pageSize: String(DEFAULT_LOG_PAGE_SIZE),
     });
+    if (trimmedFilter) {
+      params.set('_queryFilter', trimmedFilter);
+    }
     if (cookie) {
       params.set('_pagedResultsCookie', cookie);
     }
@@ -194,37 +198,51 @@ export class AicLogProvider implements LogProvider {
 
   async searchRuns(params: SearchRunsParams): Promise<JourneyRunSummary[]> {
     const trimmedQuery = params.query?.trim() ?? '';
-    if (!trimmedQuery) {
-      throw new HttpRequestError(400, 'Search query is required', 'INVALID_SEARCH_QUERY');
-    }
+    const isUnfilteredRecent = trimmedQuery.length === 0;
 
     const { chunks } = resolveTimeWindow({
       beginTime: params.beginTime,
       endTime: params.endTime,
     });
 
-    const queryFilter = await this.buildPass1Filter(trimmedQuery, params.queryType);
+    const queryFilter = isUnfilteredRecent
+      ? undefined
+      : await this.buildPass1Filter(trimmedQuery, params.queryType);
+    const orderedChunks = isUnfilteredRecent ? [...chunks].reverse() : chunks;
+    const maxPagesPerChunk = isUnfilteredRecent ? 2 : MAX_LOG_PAGES;
+    const effectiveLimit = params.limit && params.limit > 0 ? params.limit : isUnfilteredRecent ? 50 : undefined;
+
+    const treeFilter = params.treeName?.trim();
     const allAuthEvents: RawAicLogEvent[] = [];
 
-    for (const chunk of chunks) {
+    for (const chunk of orderedChunks) {
       const events = await queryMonitoringLogs(
         this.tenant,
         'am-authentication',
         chunk,
         queryFilter,
+        maxPagesPerChunk,
       );
       allAuthEvents.push(...events);
+      if (isUnfilteredRecent && effectiveLimit) {
+        let candidateRuns = summarizeRunsFromAuthEvents(allAuthEvents);
+        if (treeFilter) {
+          candidateRuns = candidateRuns.filter((run) => run.treeName === treeFilter);
+        }
+        if (candidateRuns.length >= effectiveLimit) {
+          break;
+        }
+      }
     }
 
     let runs = summarizeRunsFromAuthEvents(allAuthEvents);
 
-    const treeFilter = params.treeName?.trim();
     if (treeFilter) {
       runs = runs.filter((run) => run.treeName === treeFilter);
     }
 
-    if (params.limit && params.limit > 0) {
-      runs = runs.slice(0, params.limit);
+    if (effectiveLimit && effectiveLimit > 0) {
+      runs = runs.slice(0, effectiveLimit);
     }
 
     return runs;

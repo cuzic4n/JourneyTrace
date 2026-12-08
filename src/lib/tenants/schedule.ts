@@ -138,8 +138,8 @@ export function evaluateTenantSchedule(
   if (!schedule || !schedule.enabled) {
     return {
       status: 'unscheduled',
-      label: 'Unscheduled',
-      detail: 'No automatic spin-down schedule configured',
+      label: 'Always On',
+      detail: 'No sleep schedule configured — live queries enabled',
     };
   }
 

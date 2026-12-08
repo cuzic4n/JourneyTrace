@@ -69,9 +69,6 @@ function matchesRunQuery(
 export class FixtureLogProvider implements LogProvider {
   async searchRuns(params: SearchRunsParams): Promise<JourneyRunSummary[]> {
     const trimmedQuery = params.query?.trim() ?? '';
-    if (!trimmedQuery) {
-      throw new HttpRequestError(400, 'Search query is required', 'INVALID_SEARCH_QUERY');
-    }
 
     let windowRange: { beginMs: number; endMs: number } | null = null;
     if (params.beginTime || params.endTime) {
@@ -88,8 +85,10 @@ export class FixtureLogProvider implements LogProvider {
     const { authEvents } = getDemoRawLogDataset();
     let runs = summarizeRunsFromAuthEvents(authEvents);
 
-    const normalizedQuery = trimmedQuery.toLowerCase();
-    runs = runs.filter((run) => matchesRunQuery(run, normalizedQuery, params.queryType));
+    if (trimmedQuery) {
+      const normalizedQuery = trimmedQuery.toLowerCase();
+      runs = runs.filter((run) => matchesRunQuery(run, normalizedQuery, params.queryType));
+    }
 
     if (windowRange) {
       const { beginMs, endMs } = windowRange;
