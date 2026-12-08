@@ -1,4 +1,4 @@
-# PingOne AIC Journey Replay & Debugger (`pingy`)
+# JourneyTrace — AIC Journey Replay & Debugger
 
 A Docker-first visual authentication debugger for **PingOne Advanced Identity Cloud (AIC)** journeys. Designed for IAM Engineers and Tier-2 Support analysts to search authentication runs, correlate `am-authentication` and `am-everything` logs, replay exact journey topologies step-by-step, inspect user lockout/MFA device state, and troubleshoot failures with an RBAC-guarded AI Debugger.
 
@@ -104,7 +104,7 @@ Paste the **Service Account ID** and the **Service Account Private JWK** JSON (`
 
 ### 2. PingOne AIC Log API Credentials (`x-api-key`, `x-api-secret`)
 
-Create an Audit/Log API key in PingOne AIC and enter the **Log API Key** and **Log API Secret** into the tenant form. Pingy queries `/monitoring/logs` across `am-authentication` and `am-everything` using `x-api-key` and `x-api-secret` headers, automatically chunking wide time ranges to respect AIC query limits.
+Create an Audit/Log API key in PingOne AIC and enter the **Log API Key** and **Log API Secret** into the tenant form. JourneyTrace queries `/monitoring/logs` across `am-authentication` and `am-everything` using `x-api-key` and `x-api-secret` headers, automatically chunking wide time ranges to respect AIC query limits.
 
 ### 3. Dev-Tenant Scheduling & Sleep (`502`/`503`/`504`) Handling
 
@@ -128,13 +128,13 @@ IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, re
 
    ```bash
    docker buildx build --platform linux/amd64 \
-     -t REGION-docker.pkg.dev/PROJECT_ID/pingy/pingy:v1 \
+     -t REGION-docker.pkg.dev/PROJECT_ID/journeytrace/journeytrace:v1 \
      --push .
    ```
 
 2. **Provision Cloud SQL (PostgreSQL 16):**
    - Create a PostgreSQL 16 Cloud SQL instance with Private IP (or connect via the Cloud SQL Auth Proxy sidecar in your GKE Pod).
-   - Set `DATABASE_URL` to the Cloud SQL connection string (e.g. `postgresql://pingy:PASSWORD@127.0.0.1:5432/pingy` with the Auth Proxy sidecar, or the Private IP address).
+   - Set `DATABASE_URL` to the Cloud SQL connection string (e.g. `postgresql://journeytrace:PASSWORD@127.0.0.1:5432/journeytrace` with the Auth Proxy sidecar, or the Private IP address).
    - On container boot, `docker-entrypoint.sh` automatically runs `scripts/migrate.mjs` against `DATABASE_URL` before starting `server.js`. If running multiple replicas, ensure `scripts/migrate.mjs` runs as a Kubernetes pre-upgrade `Job` or init step, or scale to `1` during schema upgrades.
 
 3. **Configure Secrets & Environment Variables:**

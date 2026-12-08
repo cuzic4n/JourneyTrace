@@ -792,7 +792,7 @@ export function JourneyCanvas({
               ) : (
                 <>
                   Nothing has been fetched from{' '}
-                  <code className="font-mono">{tenantFqdn || tenantName}</code> yet (Pingy never
+                  <code className="font-mono">{tenantFqdn || tenantName}</code> yet (JourneyTrace never
                   polls sleeping dev tenants in the background). Click{' '}
                   <strong>Load Recent Runs from AIC</strong> below—or enter a user,{' '}
                   <code className="font-mono">trackingId</code>, or{' '}
@@ -989,7 +989,7 @@ export function JourneyCanvas({
                 </div>
                 <p className="mt-1 text-slate-300">
                   Re-fetches this journey tree, node configs, script sources, and nested sub-trees
-                  from AIC to update Pingy&apos;s local cache. Use this after editing a
+                  from AIC to update JourneyTrace&apos;s local cache. Use this after editing a
                   journey in AIC. Never modifies anything in AIC.
                 </p>
                 <div className="mt-1.5 border-t border-slate-700/80 pt-1.5 font-mono text-[10px] text-slate-400">

@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'AIC Journey Replay & Debugger',
+  title: 'JourneyTrace — AIC Journey Replay & Debugger',
   description:
     'Visual AIC authentication journey replay, log correlation, and AI-assisted troubleshooting console.',
 };

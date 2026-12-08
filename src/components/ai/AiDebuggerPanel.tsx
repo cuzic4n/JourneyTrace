@@ -37,7 +37,7 @@ import type { JourneyTrace } from '@/lib/logs/provider';
 import type { DebugLogSource } from '@/lib/logs/sources';
 import { AiMarkdown } from './AiMarkdown';
 
-const MODEL_STORAGE_KEY = 'pingy.ai.model';
+const MODEL_STORAGE_KEY = 'journeytrace.ai.model';
 
 const PROVIDER_LABELS: Record<AiProvider, string> = {
   google: 'Google Gemini',

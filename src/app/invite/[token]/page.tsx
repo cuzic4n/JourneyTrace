@@ -56,7 +56,7 @@ export default async function InvitePage({ params }: InvitePageProps) {
     <AuthShell
       badge="Invite-Only Onboarding"
       title="Accept Your Team Invite"
-      subtitle="Set your name and password to access the AIC Journey Replay & Debugger."
+      subtitle="Set your name and password to access JourneyTrace."
       footer="Your assigned role is enforced by the invite and cannot be changed during onboarding."
     >
       <AcceptInviteForm token={token} email={preview.email} role={preview.role} />

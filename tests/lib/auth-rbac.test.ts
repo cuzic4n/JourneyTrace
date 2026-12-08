@@ -126,7 +126,7 @@ describe('session management and cookie attributes', () => {
 
   it('sets Secure cookie attribute for HTTPS requests or COOKIE_SECURE override, and omits on plain local HTTP', () => {
     const httpReq = new Request('http://localhost:3000/api/auth/login');
-    const httpsReq = new Request('https://pingy.internal.example.com/api/auth/login');
+    const httpsReq = new Request('https://journeytrace.internal.example.com/api/auth/login');
     const proxiedHttpsReq = new Request('http://localhost:3000/api/auth/login', {
       headers: { 'x-forwarded-proto': 'https' },
     });

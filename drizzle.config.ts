@@ -5,6 +5,6 @@ export default defineConfig({
   out: './drizzle',
   dialect: 'postgresql',
   dbCredentials: {
-    url: process.env.DATABASE_URL ?? 'postgresql://pingy:pingy@localhost:5432/pingy',
+    url: process.env.DATABASE_URL ?? 'postgresql://journeytrace:journeytrace@localhost:5432/journeytrace',
   },
 });

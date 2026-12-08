@@ -53,7 +53,7 @@ export function SettingsShell({
               <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               </div>
-              <span className="text-sm font-semibold tracking-tight">AIC Debugger</span>
+              <span className="text-sm font-semibold tracking-tight">JourneyTrace</span>
             </div>
 
             {user.role === 'iam_engineer' ? (

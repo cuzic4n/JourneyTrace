@@ -3,15 +3,15 @@ services:
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
-      POSTGRES_USER: ${POSTGRES_USER:-pingy}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pingy}
-      POSTGRES_DB: ${POSTGRES_DB:-pingy}
+      POSTGRES_USER: ${POSTGRES_USER:-journeytrace}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-journeytrace}
+      POSTGRES_DB: ${POSTGRES_DB:-journeytrace}
     ports:
       - "5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pingy} -d ${POSTGRES_DB:-pingy}"]
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-journeytrace} -d ${POSTGRES_DB:-journeytrace}"]
       interval: 5s
       timeout: 5s
       retries: 10
@@ -27,7 +27,7 @@ services:
     ports:
       - "3000:3000"
     environment:
-      DATABASE_URL: postgresql://${POSTGRES_USER:-pingy}:${POSTGRES_PASSWORD:-pingy}@postgres:5432/${POSTGRES_DB:-pingy}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-journeytrace}:${POSTGRES_PASSWORD:-journeytrace}@postgres:5432/${POSTGRES_DB:-journeytrace}
       TENANT_ENCRYPTION_KEY: ${TENANT_ENCRYPTION_KEY:-}
       SESSION_SECRET: ${SESSION_SECRET:-}
       AI_PROVIDER: ${AI_PROVIDER:-google}

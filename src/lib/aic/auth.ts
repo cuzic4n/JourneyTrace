@@ -21,17 +21,17 @@ interface TokenCacheStore {
 }
 
 const globalForTokenCache = globalThis as typeof globalThis & {
-  __pingyAicTokenCache?: TokenCacheStore;
+  __journeyTraceAicTokenCache?: TokenCacheStore;
 };
 
 function getTokenStore(): TokenCacheStore {
-  if (!globalForTokenCache.__pingyAicTokenCache) {
-    globalForTokenCache.__pingyAicTokenCache = {
+  if (!globalForTokenCache.__journeyTraceAicTokenCache) {
+    globalForTokenCache.__journeyTraceAicTokenCache = {
       tokens: new Map(),
       inFlight: new Map(),
     };
   }
-  return globalForTokenCache.__pingyAicTokenCache;
+  return globalForTokenCache.__journeyTraceAicTokenCache;
 }
 
 /** Clears the in-memory Service Account access token cache (useful in tests). */

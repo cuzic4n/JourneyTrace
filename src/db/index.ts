@@ -11,13 +11,13 @@ interface DbGlobalCache {
   db?: Database;
 }
 
-const globalForDb = globalThis as typeof globalThis & { __pingyDb?: DbGlobalCache };
+const globalForDb = globalThis as typeof globalThis & { __journeyTraceDb?: DbGlobalCache };
 
 function getCache(): DbGlobalCache {
-  if (!globalForDb.__pingyDb) {
-    globalForDb.__pingyDb = {};
+  if (!globalForDb.__journeyTraceDb) {
+    globalForDb.__journeyTraceDb = {};
   }
-  return globalForDb.__pingyDb;
+  return globalForDb.__journeyTraceDb;
 }
 
 function getPool(): pg.Pool {

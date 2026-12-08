@@ -614,7 +614,7 @@ export function WorkbenchClient({
       } catch {
         if (reqId !== activeRequestRef.current) return;
         const elapsedMs = Date.now() - entry.startedAtMs;
-        const netMsg = `Network error reaching Pingy server while querying ${targetDesc}.`;
+        const netMsg = `Network error reaching JourneyTrace server while querying ${targetDesc}.`;
         setSearchError(netMsg);
         setActivityEntries((prev) =>
           updateActivityEntry(prev, entry.id, (cur) => ({
@@ -1335,9 +1335,12 @@ export function WorkbenchClient({
                 <ShieldCheck className="h-4 w-4" aria-hidden="true" />
               </div>
               <div>
-                <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-                  AIC Journey Replay &amp; Debugger
+                <h1 className="text-sm font-semibold leading-tight tracking-tight text-slate-900 dark:text-slate-100">
+                  JourneyTrace
                 </h1>
+                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  AIC Journey Replay &amp; Debugger
+                </div>
               </div>
             </div>
 

@@ -373,7 +373,7 @@ export function TenantSelector({
                     Required Base Log Source (Always On)
                   </div>
                   <p className="mt-1 text-slate-300">
-                    Pingy always queries <code className="font-mono text-emerald-300">am-authentication</code>{' '}
+                    JourneyTrace always queries <code className="font-mono text-emerald-300">am-authentication</code>{' '}
                     from <code className="font-mono">/monitoring/logs</code> to discover runs and
                     reconstruct the node-by-node journey path, outcomes, and timing. Toggle{' '}
                     <code className="font-mono text-blue-300">am-everything</code> or other sources

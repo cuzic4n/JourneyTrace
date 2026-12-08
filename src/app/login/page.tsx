@@ -22,7 +22,7 @@ export default async function LoginPage() {
 
   return (
     <AuthShell
-      title="AIC Journey Debugger"
+      title="JourneyTrace"
       subtitle="Sign in with your team credentials to inspect authentication journeys and traces."
       footer="Self-signup is disabled. Request an invite link from an IAM Engineer for access."
     >

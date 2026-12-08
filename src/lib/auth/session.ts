@@ -5,7 +5,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { sessions, users, type UserRole } from '@/db/schema';
 
-export const SESSION_COOKIE_NAME = 'pingy_session';
+export const SESSION_COOKIE_NAME = 'journeytrace_session';
 export const SESSION_TTL_SECONDS = 7 * 24 * 60 * 60;
 export const SESSION_TTL_MS = SESSION_TTL_SECONDS * 1000;
 
@@ -116,7 +116,7 @@ export async function getSessionFromToken(
   };
 }
 
-/** Reads the `pingy_session` cookie from the incoming Next.js request and validates it. */
+/** Reads the `journeytrace_session` cookie from the incoming Next.js request and validates it. */
 export async function getCurrentSessionUser(executor?: DbExecutor): Promise<SessionUser | null> {
   const cookieStore = await cookies();
   const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
