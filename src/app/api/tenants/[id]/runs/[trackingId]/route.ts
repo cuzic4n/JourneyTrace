@@ -2,9 +2,11 @@ import { NextResponse } from 'next/server';
 import { decodeRouteParam, handleAicRouteError } from '@/lib/aic/errors';
 import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
+import { DEMO_TENANT_ID, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
+import type { LogProvider } from '@/lib/logs/provider';
 import { getTenantWithSecrets } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -28,12 +30,20 @@ export async function GET(request: Request, context: RouteContext) {
       endTime: endTimeParam,
     });
 
-    const tenant = await getTenantWithSecrets(id);
-    if (!tenant) {
-      throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+    let provider: LogProvider;
+    let auditTenantId: string;
+    if (id === DEMO_TENANT_ID) {
+      provider = new FixtureLogProvider();
+      auditTenantId = DEMO_TENANT_ID;
+    } else {
+      const tenant = await getTenantWithSecrets(id);
+      if (!tenant) {
+        throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+      }
+      provider = new AicLogProvider(tenant);
+      auditTenantId = tenant.id;
     }
 
-    const provider = new AicLogProvider(tenant);
     const rawTrace = await provider.getRunTrace({
       trackingId,
       role: actor.role,
@@ -45,7 +55,7 @@ export async function GET(request: Request, context: RouteContext) {
 
     await recordAuditLog({
       actor,
-      tenantId: tenant.id,
+      tenantId: auditTenantId,
       action: 'runs.trace',
       trackingId,
       treeName: trace.run.treeName,

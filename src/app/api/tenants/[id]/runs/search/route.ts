@@ -3,8 +3,10 @@ import { z } from 'zod';
 import { handleAicRouteError } from '@/lib/aic/errors';
 import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
+import { DEMO_TENANT_ID, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
+import type { LogProvider } from '@/lib/logs/provider';
 import { getTenantWithSecrets } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -36,12 +38,20 @@ export async function POST(request: Request, context: RouteContext) {
       endTime: parsed.endTime,
     });
 
-    const tenant = await getTenantWithSecrets(id);
-    if (!tenant) {
-      throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+    let provider: LogProvider;
+    let auditTenantId: string;
+    if (id === DEMO_TENANT_ID) {
+      provider = new FixtureLogProvider();
+      auditTenantId = DEMO_TENANT_ID;
+    } else {
+      const tenant = await getTenantWithSecrets(id);
+      if (!tenant) {
+        throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+      }
+      provider = new AicLogProvider(tenant);
+      auditTenantId = tenant.id;
     }
 
-    const provider = new AicLogProvider(tenant);
     const runs = await provider.searchRuns({
       query: parsed.query,
       queryType: parsed.queryType,
@@ -53,7 +63,7 @@ export async function POST(request: Request, context: RouteContext) {
 
     await recordAuditLog({
       actor,
-      tenantId: tenant.id,
+      tenantId: auditTenantId,
       action: 'runs.search',
       ...(parsed.queryType === 'trackingId'
         ? { trackingId: parsed.query }

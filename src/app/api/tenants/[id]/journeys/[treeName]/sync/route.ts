@@ -3,6 +3,7 @@ import { decodeRouteParam, handleAicRouteError } from '@/lib/aic/errors';
 import { fetchAndCacheJourney } from '@/lib/aic/journeys';
 import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireRole } from '@/lib/auth/rbac';
+import { assertNotDemoTenant } from '@/lib/fixtures/fixture-provider';
 import { getTenantWithSecrets } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -20,6 +21,8 @@ export async function POST(_request: Request, context: RouteContext) {
     if (!treeName) {
       throw new HttpRequestError(400, 'Journey tree name is required', 'INVALID_TREE_NAME');
     }
+
+    assertNotDemoTenant(id);
 
     const tenant = await getTenantWithSecrets(id);
     if (!tenant) {

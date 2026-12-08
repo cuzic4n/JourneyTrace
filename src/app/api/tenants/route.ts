@@ -1,7 +1,16 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
 import { recordAuditLog } from '@/lib/audit';
-import { handleRouteError, requireRole, requireSession } from '@/lib/auth/rbac';
+import {
+  handleRouteError,
+  requireRole,
+  requireSession,
+} from '@/lib/auth/rbac';
+import {
+  assertNotDemoTenant,
+  DEMO_SAFE_TENANT,
+  DEMO_SCHEDULE_STATUS,
+} from '@/lib/fixtures/fixture-provider';
 import { createTenant, listTenantsSafe } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule, tenantScheduleSchema } from '@/lib/tenants/schedule';
 
@@ -29,10 +38,16 @@ export async function GET() {
     const now = new Date();
     return NextResponse.json(
       {
-        tenants: tenantList.map((tenant) => ({
-          ...tenant,
-          scheduleStatus: evaluateTenantSchedule(tenant.schedule, tenant.isActive, now),
-        })),
+        tenants: [
+          ...tenantList.map((tenant) => ({
+            ...tenant,
+            scheduleStatus: evaluateTenantSchedule(tenant.schedule, tenant.isActive, now),
+          })),
+          {
+            ...DEMO_SAFE_TENANT,
+            scheduleStatus: DEMO_SCHEDULE_STATUS,
+          },
+        ],
       },
       { status: 200 },
     );
@@ -44,8 +59,20 @@ export async function GET() {
 export async function POST(request: Request) {
   try {
     const actor = await requireRole(['iam_engineer']);
-    const body = await request.json();
+    const body = (await request.json()) as unknown;
+
+    if (
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      'id' in body &&
+      typeof (body as { id?: unknown }).id === 'string'
+    ) {
+      assertNotDemoTenant((body as { id: string }).id);
+    }
+
     const parsed = createTenantBodySchema.parse(body);
+    assertNotDemoTenant(parsed.name);
 
     const tenant = await createTenant({
       ...parsed,

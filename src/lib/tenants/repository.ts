@@ -25,6 +25,7 @@ export interface SafeTenant {
   createdBy: string | null;
   createdAt: Date;
   updatedAt: Date;
+  isDemo?: boolean;
 }
 
 export interface TenantWithSecrets {

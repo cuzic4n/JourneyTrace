@@ -6,6 +6,7 @@ import {
   handleRouteError,
   requireSession,
 } from '@/lib/auth/rbac';
+import { assertNotDemoTenant } from '@/lib/fixtures/fixture-provider';
 import { validateTenantFqdn } from '@/lib/security/ssrf';
 import { getTenantSafe } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule } from '@/lib/tenants/schedule';
@@ -22,6 +23,8 @@ export async function POST(_request: Request, context: RouteContext) {
   try {
     const actor = await requireSession();
     const { id } = await context.params;
+    assertNotDemoTenant(id);
+
     const tenant = await getTenantSafe(id);
 
     if (!tenant) {

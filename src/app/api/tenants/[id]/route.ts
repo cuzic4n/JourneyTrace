@@ -7,6 +7,12 @@ import {
   requireRole,
   requireSession,
 } from '@/lib/auth/rbac';
+import {
+  assertNotDemoTenant,
+  DEMO_SAFE_TENANT,
+  DEMO_SCHEDULE_STATUS,
+  DEMO_TENANT_ID,
+} from '@/lib/fixtures/fixture-provider';
 import { deleteTenant, getTenantSafe, updateTenant } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule, tenantScheduleSchema } from '@/lib/tenants/schedule';
 
@@ -40,6 +46,19 @@ export async function GET(_request: Request, context: RouteContext) {
   try {
     await requireSession();
     const { id } = await context.params;
+
+    if (id === DEMO_TENANT_ID) {
+      return NextResponse.json(
+        {
+          tenant: {
+            ...DEMO_SAFE_TENANT,
+            scheduleStatus: DEMO_SCHEDULE_STATUS,
+          },
+        },
+        { status: 200 },
+      );
+    }
+
     const tenant = await getTenantSafe(id);
     if (!tenant) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
@@ -63,6 +82,8 @@ export async function PATCH(request: Request, context: RouteContext) {
   try {
     const actor = await requireRole(['iam_engineer']);
     const { id } = await context.params;
+    assertNotDemoTenant(id);
+
     const body = await request.json();
     const parsed = updateTenantBodySchema.parse(body);
 
@@ -95,6 +116,8 @@ export async function DELETE(_request: Request, context: RouteContext) {
   try {
     const actor = await requireRole(['iam_engineer']);
     const { id } = await context.params;
+    assertNotDemoTenant(id);
+
     const deleted = await deleteTenant(id);
     if (!deleted) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');

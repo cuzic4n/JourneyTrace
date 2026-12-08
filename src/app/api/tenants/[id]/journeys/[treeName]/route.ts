@@ -6,6 +6,7 @@ import {
   redactJourneyForRole,
 } from '@/lib/aic/journeys';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
+import { DEMO_TENANT_ID, getDemoJourney } from '@/lib/fixtures/fixture-provider';
 import { getTenantSafe, getTenantWithSecrets } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,18 @@ export async function GET(_request: Request, context: RouteContext) {
 
     if (!treeName) {
       throw new HttpRequestError(400, 'Journey tree name is required', 'INVALID_TREE_NAME');
+    }
+
+    if (id === DEMO_TENANT_ID) {
+      const journey = getDemoJourney(treeName, actor.role);
+      if (!journey) {
+        throw new HttpRequestError(
+          404,
+          `Journey "${treeName}" not found in Demo Sandbox`,
+          'JOURNEY_NOT_FOUND',
+        );
+      }
+      return NextResponse.json({ journey, source: 'fixture' }, { status: 200 });
     }
 
     const safeTenant = await getTenantSafe(id);

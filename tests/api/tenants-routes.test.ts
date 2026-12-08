@@ -200,13 +200,21 @@ describe('tenants API routes', () => {
     const listRes = await tenantsGet();
     expect(listRes.status).toBe(200);
     const listBody = await listRes.json();
-    expect(listBody.tenants).toHaveLength(1);
-    expect(listBody.tenants[0]).not.toHaveProperty('serviceAccountJwkEnc');
-    expect(listBody.tenants[0]).not.toHaveProperty('logApiSecretEnc');
-    expect(listBody.tenants[0]).not.toHaveProperty('serviceAccountJwk');
-    expect(listBody.tenants[0]).not.toHaveProperty('logApiSecret');
+    expect(listBody.tenants).toHaveLength(2);
+    for (const item of listBody.tenants) {
+      expect(item).not.toHaveProperty('serviceAccountJwkEnc');
+      expect(item).not.toHaveProperty('logApiSecretEnc');
+      expect(item).not.toHaveProperty('serviceAccountJwk');
+      expect(item).not.toHaveProperty('logApiSecret');
+    }
+    expect(listBody.tenants[0].id).toBe(stored.id);
     expect(listBody.tenants[0].hasServiceAccountJwk).toBe(true);
     expect(listBody.tenants[0].hasLogApiSecret).toBe(true);
+    expect(listBody.tenants[1]).toMatchObject({
+      id: 'demo-sandbox',
+      name: 'Demo Sandbox (Synthetic)',
+      isDemo: true,
+    });
 
     const singleRes = await tenantGet(
       makeJsonRequest(`http://localhost:3000/api/tenants/${stored.id}`, 'GET'),

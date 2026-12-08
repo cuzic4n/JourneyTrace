@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
 import { decodeRouteParam, handleAicRouteError } from '@/lib/aic/errors';
-import { getUserSnapshot } from '@/lib/aic/users';
+import { getUserSnapshot, type UserSnapshot } from '@/lib/aic/users';
 import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
+import { DEMO_TENANT_ID, getDemoUserSnapshot } from '@/lib/fixtures/fixture-provider';
 import { getTenantWithSecrets } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -21,16 +22,24 @@ export async function GET(_request: Request, context: RouteContext) {
       throw new HttpRequestError(400, 'User ID is required', 'INVALID_USER_ID');
     }
 
-    const tenant = await getTenantWithSecrets(id);
-    if (!tenant) {
-      throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+    let snapshot: UserSnapshot;
+    if (id === DEMO_TENANT_ID) {
+      const demoSnapshot = getDemoUserSnapshot(userId);
+      if (!demoSnapshot) {
+        throw new HttpRequestError(404, 'User not found in Demo Sandbox', 'USER_NOT_FOUND');
+      }
+      snapshot = demoSnapshot;
+    } else {
+      const tenant = await getTenantWithSecrets(id);
+      if (!tenant) {
+        throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+      }
+      snapshot = await getUserSnapshot(tenant, userId);
     }
-
-    const snapshot = await getUserSnapshot(tenant, userId);
 
     await recordAuditLog({
       actor,
-      tenantId: tenant.id,
+      tenantId: id,
       action: 'user.snapshot',
       targetIdentifier: snapshot.userName || userId,
     });
