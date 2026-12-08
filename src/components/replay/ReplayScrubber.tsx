@@ -17,6 +17,8 @@ interface ReplayScrubberProps {
   trace: JourneyTrace | null;
   activeStepIndex: number | null;
   onChangeStepIndex: (nextIndex: number | null) => void;
+  failureTargetLabel?: string;
+  onJumpToFailure?: () => void;
 }
 
 function formatDurationMs(ms: number): string {
@@ -39,6 +41,8 @@ export function ReplayScrubber({
   trace,
   activeStepIndex,
   onChangeStepIndex,
+  failureTargetLabel,
+  onJumpToFailure,
 }: ReplayScrubberProps) {
   const [playback, setPlayback] = useState<{ trackingId: string; playing: boolean }>({
     trackingId: '',
@@ -124,8 +128,12 @@ export function ReplayScrubber({
   }
 
   function handleJumpToFailure() {
-    if (firstFailureIndex < 0) return;
     setPlayback({ trackingId: currentTrackingId, playing: false });
+    if (onJumpToFailure) {
+      onJumpToFailure();
+      return;
+    }
+    if (firstFailureIndex < 0) return;
     onChangeStepIndex(firstFailureIndex);
   }
 
@@ -165,14 +173,18 @@ export function ReplayScrubber({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          {firstFailureIndex >= 0 ? (
+          {firstFailureIndex >= 0 || Boolean(onJumpToFailure) ? (
             <button
               type="button"
               onClick={handleJumpToFailure}
+              title={`Jump to Failure (${failureTargetLabel ?? `#${steps[firstFailureIndex]?.index ?? ''}`})`}
               className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-200 dark:hover:bg-rose-900/60"
             >
-              <AlertOctagon className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Jump to Failure (#{steps[firstFailureIndex].index})</span>
+              <AlertOctagon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-[220px] truncate">
+                Jump to Failure (
+                {failureTargetLabel ?? `#${steps[firstFailureIndex]?.index ?? ''}`})
+              </span>
             </button>
           ) : null}
 

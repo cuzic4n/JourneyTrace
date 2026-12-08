@@ -248,8 +248,31 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
       {/* Step / loop / duration badges */}
       {data.stepNumbers.length > 0 ||
       data.durationMs !== null ||
+      data.isInferredCrash ||
+      (data.hasFailure && Boolean(data.innerTreeName)) ||
       (data.lastOutcome && data.outcomes.length === 0) ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {data.isInferredCrash ? (
+            <span
+              className="inline-flex items-center rounded-md bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+              title="Uncaught exception thrown before this node completed"
+            >
+              Exception
+            </span>
+          ) : null}
+
+          {!data.isInferredCrash &&
+          data.hasFailure &&
+          data.innerTreeName &&
+          data.stepNumbers.length === 0 ? (
+            <span
+              className="inline-flex items-center rounded-md bg-rose-600 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+              title="An inner node in this sub-tree failed before returning"
+            >
+              Inner Failure
+            </span>
+          ) : null}
+
           {data.stepNumbers.length > 0 ? (
             <span
               className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${

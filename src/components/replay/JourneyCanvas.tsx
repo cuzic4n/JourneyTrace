@@ -601,7 +601,9 @@ export function JourneyCanvas({
     if (!currentBundle) {
       return { nodes: [] as JourneyFlowNode[], edges: [] as JourneyFlowEdge[] };
     }
-    const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex);
+    const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex, {
+      rootBundle: journey,
+    });
     const basePositions = computeReadableNodePositions(built.nodes);
     const customPositions = treeKey ? userPositionsByTree[treeKey] ?? {} : {};
 
@@ -627,7 +629,7 @@ export function JourneyCanvas({
       nodes: positionedNodes,
       edges: routedEdges,
     };
-  }, [currentBundle, trace, activeStepIndex, selectedNodeId, treeKey, userPositionsByTree]);
+  }, [currentBundle, journey, trace, activeStepIndex, selectedNodeId, treeKey, userPositionsByTree]);
 
   const hasCustomPositions = Boolean(
     treeKey &&

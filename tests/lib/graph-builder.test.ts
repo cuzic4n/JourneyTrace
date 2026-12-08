@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import type { JourneyBundle } from '@/lib/aic/journeys';
+import type { JourneyTrace } from '@/lib/logs/provider';
 import { getDemoJourney, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/logs/correlator';
 import {
   buildReactFlowGraph,
   findSubTreePath,
   getOutcomeHandleId,
+  inferCrashedNodeInBundle,
+  resolveFailureTargetInBundle,
   resolveNodeContextInBundle,
   type JourneyNodeData,
 } from '@/lib/graph/builder';
@@ -353,5 +357,340 @@ describe('resolveNodeContextInBundle', () => {
     expect(findSubTreePath(rootBundle, 'ComplexLoginJourney')).toEqual([]);
     expect(findSubTreePath(rootBundle, 'MFA_Chooser_SubTree')).toEqual(['MFA_Chooser_SubTree']);
     expect(findSubTreePath(rootBundle, 'MissingTree')).toBeNull();
+  });
+});
+
+describe('uncaught node crash inference & failure target resolution', () => {
+  function buildBaselineCrashFixture(): {
+    root: JourneyBundle;
+    subTree: JourneyBundle;
+    trace: JourneyTrace;
+  } {
+    const subTree: JourneyBundle = {
+      treeName: 'Baseline-CaptureActivity',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T18:00:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-identify',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 960, y: 100 },
+          [AIC_FAILURE_NODE_ID]: { x: 520, y: 260 },
+        },
+        nodes: {
+          'node-identify': {
+            displayName: 'Identify Existing User',
+            nodeType: 'IdentifyExistingUserNode',
+            x: 180,
+            y: 120,
+            connections: {
+              true: 'node-device-profile',
+              false: AIC_FAILURE_NODE_ID,
+            },
+          },
+          'node-device-profile': {
+            displayName: 'Device Profile Collector',
+            nodeType: 'DeviceProfileCollectorNode',
+            x: 420,
+            y: 120,
+            connections: {
+              outcome: 'node-save-login',
+            },
+          },
+          'node-save-login': {
+            displayName: 'Save Login',
+            nodeType: 'ScriptedDecisionNode',
+            x: 660,
+            y: 120,
+            connections: {
+              true: 'node-increment-login',
+            },
+          },
+          'node-increment-login': {
+            displayName: 'Increment Login Count',
+            nodeType: 'IncrementLoginCountNode',
+            x: 860,
+            y: 120,
+            connections: {
+              outcome: AIC_SUCCESS_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-save-login': {
+          _id: 'node-save-login',
+          nodeType: 'ScriptedDecisionNode',
+          script: 'script-save-login',
+        },
+      },
+      scriptsJson: {
+        'script-save-login': {
+          id: 'script-save-login',
+          name: 'SaveLogin',
+          language: 'JAVASCRIPT',
+          script: 'var x = profile.get("geoLocation").get("latitude");',
+        },
+      },
+      nestedTrees: {},
+    };
+
+    const root: JourneyBundle = {
+      treeName: 'Baseline-Start',
+      realm: 'alpha',
+      rev: '1',
+      syncedAt: '2026-12-08T18:00:00.000Z',
+      treeJson: {
+        entryNodeId: 'node-capture-activity',
+        staticNodes: {
+          startNode: { x: 40, y: 120 },
+          [AIC_SUCCESS_NODE_ID]: { x: 640, y: 100 },
+          [AIC_FAILURE_NODE_ID]: { x: 640, y: 240 },
+        },
+        nodes: {
+          'node-capture-activity': {
+            displayName: 'Capture Activity',
+            nodeType: 'InnerTreeEvaluatorNode',
+            x: 300,
+            y: 120,
+            connections: {
+              true: AIC_SUCCESS_NODE_ID,
+              false: AIC_FAILURE_NODE_ID,
+            },
+          },
+        },
+      },
+      nodesJson: {
+        'node-capture-activity': {
+          _id: 'node-capture-activity',
+          nodeType: 'InnerTreeEvaluatorNode',
+          tree: 'Baseline-CaptureActivity',
+        },
+      },
+      scriptsJson: {},
+      nestedTrees: {
+        'Baseline-CaptureActivity': subTree,
+      },
+    };
+
+    const trace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: 'trk-uncaught-crash-1',
+        transactionIds: ['tx-abort-1'],
+        treeName: 'Baseline-Start',
+        principal: 'cuzic4n@gmail.com',
+        status: 'failure',
+        startTime: '2026-12-08T18:26:48.000Z',
+        endTime: '2026-12-08T18:26:50.000Z',
+        durationMs: 2000,
+        lastNodeId: AIC_FAILURE_NODE_ID,
+        lastNodeDisplayName: 'Failure',
+      },
+      steps: [
+        {
+          index: 1,
+          timestamp: '2026-12-08T18:26:48.500Z',
+          durationFromPrevMs: 500,
+          nodeId: 'node-identify',
+          displayName: 'Identify Existing User',
+          nodeType: 'IdentifyExistingUserNode',
+          nodeOutcome: 'true',
+          transactionId: 'tx-abort-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 2,
+          timestamp: '2026-12-08T18:26:49.200Z',
+          durationFromPrevMs: 700,
+          nodeId: 'node-device-profile',
+          displayName: 'Device Profile Collector',
+          nodeType: 'DeviceProfileCollectorNode',
+          nodeOutcome: 'outcome',
+          transactionId: 'tx-abort-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 3,
+          timestamp: '2026-12-08T18:26:49.500Z',
+          durationFromPrevMs: 300,
+          nodeId: AIC_FAILURE_NODE_ID,
+          displayName: 'Failure',
+          nodeType: 'Failure',
+          nodeOutcome: null,
+          transactionId: 'tx-abort-1',
+          loopCount: 1,
+          isFailure: true,
+          debugLogs: [
+            {
+              timestamp: '2026-12-08T18:26:49.400Z',
+              level: 'ERROR',
+              source: 'am-everything',
+              logSource: 'am-everything',
+              transactionId: 'tx-abort-1',
+              message: 'javax.script.ScriptException: TypeError: Cannot call method "get" of null in SaveLogin at line number 1 at column number 0',
+            },
+          ],
+        },
+      ],
+    };
+
+    return { root, subTree, trace };
+  }
+
+  it('infers crashed inner node Save Login and marks both Save Login and enclosing Capture Activity failed', () => {
+    const { root, subTree, trace } = buildBaselineCrashFixture();
+
+    const inferred = inferCrashedNodeInBundle(root, trace);
+    expect(inferred).not.toBeNull();
+    expect(inferred).toMatchObject({
+      nodeId: 'node-save-login',
+      displayName: 'Save Login',
+      nodeType: 'ScriptedDecisionNode',
+      treeName: 'Baseline-CaptureActivity',
+      subTreePath: ['Baseline-CaptureActivity'],
+      enclosingInnerNodeIds: ['node-capture-activity'],
+      failureStepIndex: 2,
+      failureStepNumber: 3,
+      precedingStepIndex: 1,
+      precedingStepNumber: 2,
+      precedingNodeId: 'node-device-profile',
+      precedingOutcome: 'outcome',
+    });
+
+    const target = resolveFailureTargetInBundle(root, trace);
+    expect(target).toMatchObject({
+      nodeId: 'node-save-login',
+      displayName: 'Save Login',
+      treeName: 'Baseline-CaptureActivity',
+      subTreePath: ['Baseline-CaptureActivity'],
+      stepIndex: 2,
+      stepNumber: 3,
+      isInferredCrash: true,
+    });
+
+    // Sub-tree canvas highlights Save Login red with isInferredCrash
+    const subGraph = buildReactFlowGraph(subTree, trace, null, { rootBundle: root });
+    const subNodes = new Map(subGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(subNodes.get('node-save-login')).toMatchObject({
+      visualState: 'failed',
+      hasFailure: true,
+      isInferredCrash: true,
+    });
+    expect(subNodes.get('node-increment-login')).toMatchObject({
+      visualState: 'untraversed',
+      hasFailure: false,
+      isInferredCrash: false,
+    });
+
+    // Root canvas highlights enclosing InnerTreeEvaluatorNode (Capture Activity) red
+    const rootGraph = buildReactFlowGraph(root, trace, null, { rootBundle: root });
+    const rootNodes = new Map(rootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(rootNodes.get('node-capture-activity')).toMatchObject({
+      visualState: 'failed',
+      hasFailure: true,
+      isInferredCrash: false,
+    });
+
+    // Scrubbing before the failure step does NOT prematurely highlight Save Login or Capture Activity
+    const earlySubGraph = buildReactFlowGraph(subTree, trace, 1, { rootBundle: root });
+    const earlySubNodes = new Map(
+      earlySubGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(earlySubNodes.get('node-save-login')).toMatchObject({
+      visualState: 'untraversed',
+      hasFailure: false,
+      isInferredCrash: false,
+    });
+    const earlyRootGraph = buildReactFlowGraph(root, trace, 1, { rootBundle: root });
+    const earlyRootNodes = new Map(
+      earlyRootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(earlyRootNodes.get('node-capture-activity')).toMatchObject({
+      visualState: 'untraversed',
+      hasFailure: false,
+    });
+  });
+
+  it('returns null crash inference and resolves explicit failing node for caught script errors', async () => {
+    const provider = new FixtureLogProvider();
+    const demoJourney = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const failTrace = await provider.getRunTrace({
+      trackingId: 'trk-demo-script-fail-001',
+      role: 'iam_engineer',
+    });
+
+    expect(inferCrashedNodeInBundle(demoJourney, failTrace)).toBeNull();
+    expect(resolveFailureTargetInBundle(demoJourney, failTrace)).toMatchObject({
+      nodeId: 'node-script-device-risk',
+      displayName: 'CheckDeviceRiskAndRoute',
+      treeName: 'ComplexLoginJourney',
+      subTreePath: [],
+      stepIndex: 2,
+      stepNumber: 3,
+      isInferredCrash: false,
+    });
+  });
+
+  it('resolves caught failures inside a nested sub-tree with the owning subTreePath', () => {
+    const demoJourney = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const nestedFailTrace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: 'trk-nested-caught-fail',
+        transactionIds: ['tx-nested-1'],
+        treeName: 'ComplexLoginJourney',
+        principal: 'alice',
+        status: 'failure',
+        startTime: '2026-12-08T18:00:00.000Z',
+        endTime: '2026-12-08T18:00:02.000Z',
+        durationMs: 2000,
+        lastNodeId: AIC_FAILURE_NODE_ID,
+        lastNodeDisplayName: 'Failure',
+      },
+      steps: [
+        {
+          index: 1,
+          timestamp: '2026-12-08T18:00:01.000Z',
+          durationFromPrevMs: 1000,
+          nodeId: 'node-mfa-webauthn',
+          displayName: 'WebAuthn Verification',
+          nodeType: 'WebAuthnAuthenticationNode',
+          nodeOutcome: 'failure',
+          transactionId: 'tx-nested-1',
+          loopCount: 1,
+          isFailure: true,
+          debugLogs: [],
+        },
+        {
+          index: 2,
+          timestamp: '2026-12-08T18:00:02.000Z',
+          durationFromPrevMs: 1000,
+          nodeId: AIC_FAILURE_NODE_ID,
+          displayName: 'Failure',
+          nodeType: 'Failure',
+          nodeOutcome: null,
+          transactionId: 'tx-nested-1',
+          loopCount: 1,
+          isFailure: true,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    expect(resolveFailureTargetInBundle(demoJourney, nestedFailTrace)).toMatchObject({
+      nodeId: 'node-mfa-webauthn',
+      displayName: 'WebAuthn Verification',
+      treeName: 'MFA_Chooser_SubTree',
+      subTreePath: ['MFA_Chooser_SubTree'],
+      stepIndex: 0,
+      stepNumber: 1,
+      isInferredCrash: false,
+    });
   });
 });

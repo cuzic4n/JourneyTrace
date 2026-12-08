@@ -12,8 +12,11 @@ import {
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
-import { resolveNodeContextInBundle } from '@/lib/graph/builder';
-import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
+import {
+  inferCrashedNodeInBundle,
+  resolveNodeContextInBundle,
+} from '@/lib/graph/builder';
+import type { CorrelatedDebugLog, JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 
 interface NodeInspectorProps {
@@ -35,22 +38,31 @@ function formatDurationMs(ms: number): string {
   return `${(ms / 1000).toFixed(2)}s`;
 }
 
-function extractLineNumbersFromLogs(steps: JourneyTraceStep[]): Set<number> {
+function extractLineNumbersFromLogEntries(logs: CorrelatedDebugLog[]): Set<number> {
   const lines = new Set<number>();
   const re = /\bline(?:\s+number)?\s+(\d+)\b/gi;
-  for (const step of steps) {
-    for (const log of step.debugLogs) {
-      let match: RegExpExecArray | null;
-      while ((match = re.exec(log.message)) !== null) {
-        const lineNum = Number.parseInt(match[1], 10);
-        if (Number.isFinite(lineNum) && lineNum > 0) {
-          lines.add(lineNum);
-        }
+  for (const log of logs) {
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(log.message)) !== null) {
+      const lineNum = Number.parseInt(match[1], 10);
+      if (Number.isFinite(lineNum) && lineNum > 0) {
+        lines.add(lineNum);
       }
-      re.lastIndex = 0;
     }
+    re.lastIndex = 0;
   }
   return lines;
+}
+
+function extractLineNumbersFromLogs(
+  steps: JourneyTraceStep[],
+  extraLogs: CorrelatedDebugLog[] = [],
+): Set<number> {
+  const allLogs: CorrelatedDebugLog[] = [...extraLogs];
+  for (const step of steps) {
+    allLogs.push(...step.debugLogs);
+  }
+  return extractLineNumbersFromLogEntries(allLogs);
 }
 
 function collectTreeNodeIds(bundle: JourneyBundle, visited = new Set<string>()): Set<string> {
@@ -106,6 +118,62 @@ function getLogSourceBadge(logSource: DebugLogSource | undefined): string {
     return 'bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-200';
   }
   return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
+}
+
+function DebugLogCard({
+  log,
+  stepTransactionId,
+  canViewSensitive,
+}: {
+  log: CorrelatedDebugLog;
+  stepTransactionId: string;
+  canViewSensitive: boolean;
+}) {
+  return (
+    <li className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex flex-wrap items-center gap-2">
+        <span
+          className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${getLogLevelBadge(log.level)}`}
+        >
+          {log.level}
+        </span>
+        {log.logSource ? (
+          <span
+            className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getLogSourceBadge(log.logSource)}`}
+          >
+            {log.logSource}
+          </span>
+        ) : null}
+        {log.source !== log.logSource ? (
+          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+            {log.source}
+          </span>
+        ) : null}
+        {log.transactionId && log.transactionId !== stepTransactionId ? (
+          <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+            tx: {log.transactionId}
+          </span>
+        ) : null}
+        <span className="ml-auto font-mono text-[10px] text-slate-500 dark:text-slate-400">
+          {log.timestamp}
+        </span>
+      </div>
+      <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
+        {log.message}
+      </pre>
+
+      {canViewSensitive && log.rawPayload !== undefined ? (
+        <details className="mt-2">
+          <summary className="cursor-pointer text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-300">
+            Raw {log.logSource ?? 'debug'} JSON Payload
+          </summary>
+          <pre className="mt-1.5 max-h-60 overflow-auto rounded-md border border-slate-200 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100 dark:border-slate-800">
+            {JSON.stringify(log.rawPayload, null, 2)}
+          </pre>
+        </details>
+      ) : null}
+    </li>
+  );
 }
 
 export function NodeInspector({
@@ -165,7 +233,55 @@ export function NodeInspector({
         (pageChildIdSet.has(s.nodeId) || nestedNodeIdSet.has(s.nodeId)),
     );
     const displayedSteps = [...directSteps, ...childSteps].sort((a, b) => a.index - b.index);
-    const highlightedLines = extractLineNumbersFromLogs(displayedSteps);
+    const inferredCrash = inferCrashedNodeInBundle(effectiveRoot ?? effectiveActive, trace);
+    const isInferredCrashNode = Boolean(
+      inferredCrash && inferredCrash.nodeId === effectiveNodeId,
+    );
+    const isEnclosingCrashInnerTree = Boolean(
+      inferredCrash && inferredCrash.enclosingInnerNodeIds.includes(effectiveNodeId),
+    );
+
+    const crashDebugLogs: CorrelatedDebugLog[] = [];
+    if (isInferredCrashNode && inferredCrash && trace) {
+      const seenLogKeys = new Set<string>();
+      const pushUniqueLog = (log: CorrelatedDebugLog) => {
+        const key = `${log.timestamp}|${log.logSource ?? ''}|${log.source}|${log.message}`;
+        if (seenLogKeys.has(key)) return;
+        seenLogKeys.add(key);
+        crashDebugLogs.push(log);
+      };
+
+      const failStep = trace.steps[inferredCrash.failureStepIndex];
+      for (const log of failStep?.debugLogs ?? []) {
+        pushUniqueLog(log);
+      }
+
+      const prevStep = trace.steps[inferredCrash.precedingStepIndex];
+      const scriptNameLower = resolved.decodedScript?.name?.toLowerCase() ?? '';
+      for (const log of prevStep?.debugLogs ?? []) {
+        const levelUpper = log.level.toUpperCase();
+        const msgLower = log.message.toLowerCase();
+        const matchesTx =
+          Boolean(inferredCrash.abortTransactionId) &&
+          log.transactionId === inferredCrash.abortTransactionId;
+        const isSeverity =
+          levelUpper === 'ERROR' ||
+          levelUpper === 'FATAL' ||
+          levelUpper === 'SEVERE' ||
+          levelUpper === 'WARN' ||
+          levelUpper === 'WARNING';
+        const mentionsCrash =
+          msgLower.includes('exception') ||
+          msgLower.includes('error') ||
+          (scriptNameLower.length > 0 && msgLower.includes(scriptNameLower));
+
+        if (matchesTx || isSeverity || mentionsCrash) {
+          pushUniqueLog(log);
+        }
+      }
+    }
+
+    const highlightedLines = extractLineNumbersFromLogs(displayedSteps, crashDebugLogs);
 
     return {
       ...resolved,
@@ -174,6 +290,10 @@ export function NodeInspector({
       displayedSteps,
       pageChildIdSet,
       nestedNodeIdSet,
+      inferredCrash,
+      isInferredCrashNode,
+      isEnclosingCrashInnerTree,
+      crashDebugLogs,
       highlightedLines,
     };
   }, [effectiveRoot, effectiveActive, effectiveNodeId, trace]);
@@ -215,16 +335,20 @@ export function NodeInspector({
     );
   }
 
-  const totalDebugLogs = nodeDetails.displayedSteps.reduce(
-    (sum, s) => sum + s.debugLogs.length,
-    0,
-  );
+  const totalDebugLogs =
+    nodeDetails.displayedSteps.reduce((sum, s) => sum + s.debugLogs.length, 0) +
+    nodeDetails.crashDebugLogs.length;
   const sourceCounts = new Map<DebugLogSource, number>();
   for (const step of nodeDetails.displayedSteps) {
     for (const log of step.debugLogs) {
       if (log.logSource) {
         sourceCounts.set(log.logSource, (sourceCounts.get(log.logSource) ?? 0) + 1);
       }
+    }
+  }
+  for (const log of nodeDetails.crashDebugLogs) {
+    if (log.logSource) {
+      sourceCounts.set(log.logSource, (sourceCounts.get(log.logSource) ?? 0) + 1);
     }
   }
   const sourceEntries = Array.from(sourceCounts.entries());
@@ -358,6 +482,50 @@ export function NodeInspector({
           hidden={activeTab !== 'overview'}
         >
           <div className="space-y-4">
+            {nodeDetails.isInferredCrashNode && nodeDetails.inferredCrash ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 dark:border-rose-900/70 dark:bg-rose-950/45 dark:text-rose-100">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5">
+                  <div className="font-semibold">Uncaught Node Exception</div>
+                  <p className="leading-relaxed text-rose-900 dark:text-rose-200">
+                    <span className="font-semibold">
+                      {nodeDetails.inferredCrash.precedingNodeDisplayName}
+                    </span>{' '}
+                    (Step #{nodeDetails.inferredCrash.precedingStepNumber}) routed via{' '}
+                    <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px] dark:bg-rose-900/60">
+                      {nodeDetails.inferredCrash.precedingOutcome}
+                    </code>{' '}
+                    into <span className="font-semibold">{nodeDetails.displayName}</span>, which
+                    threw an uncaught exception before completing and aborted the journey at Step #
+                    {nodeDetails.inferredCrash.failureStepNumber}.
+                  </p>
+                </div>
+              </div>
+            ) : null}
+
+            {!nodeDetails.isInferredCrashNode &&
+            nodeDetails.isEnclosingCrashInnerTree &&
+            nodeDetails.inferredCrash ? (
+              <div className="flex items-start gap-2.5 rounded-lg border border-rose-300 bg-rose-50 px-3.5 py-2.5 text-xs text-rose-950 dark:border-rose-900/70 dark:bg-rose-950/45 dark:text-rose-100">
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+                  aria-hidden="true"
+                />
+                <div className="leading-relaxed">
+                  <span className="font-semibold">Inner Sub-Tree Exception:</span>{' '}
+                  <span className="font-semibold">{nodeDetails.inferredCrash.displayName}</span>{' '}
+                  inside{' '}
+                  <code className="rounded bg-rose-100 px-1 py-0.5 font-mono text-[11px] dark:bg-rose-900/60">
+                    {nodeDetails.inferredCrash.treeName}
+                  </code>{' '}
+                  threw an uncaught exception before returning to this outer tree.
+                </div>
+              </div>
+            ) : null}
+
             {/* Outcomes & PageNode children summary */}
             <div className="grid gap-4 md:grid-cols-2">
               <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
@@ -425,7 +593,24 @@ export function NodeInspector({
                   <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     Execution Summary
                   </h3>
-                  {nodeDetails.displayedSteps.length === 0 ? (
+                  {nodeDetails.displayedSteps.length === 0 && nodeDetails.isInferredCrashNode ? (
+                    <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">Status</dt>
+                        <dd className="font-semibold text-rose-700 dark:text-rose-300">
+                          Uncaught Exception
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Abort Logs
+                        </dt>
+                        <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                          {nodeDetails.crashDebugLogs.length}
+                        </dd>
+                      </div>
+                    </dl>
+                  ) : nodeDetails.displayedSteps.length === 0 ? (
                     <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
                       This node was not traversed in the selected journey run.
                     </p>
@@ -580,58 +765,109 @@ export function NodeInspector({
                     ) : (
                       <ul className="mt-2.5 space-y-2">
                         {visibleLogs.map((log, logIdx) => (
-                          <li
+                          <DebugLogCard
                             key={`${step.index}-log-${logIdx}`}
-                            className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
-                          >
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span
-                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${getLogLevelBadge(log.level)}`}
-                              >
-                                {log.level}
-                              </span>
-                              {log.logSource ? (
-                                <span
-                                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getLogSourceBadge(log.logSource)}`}
-                                >
-                                  {log.logSource}
-                                </span>
-                              ) : null}
-                              {log.source !== log.logSource ? (
-                                <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-                                  {log.source}
-                                </span>
-                              ) : null}
-                              {log.transactionId && log.transactionId !== step.transactionId ? (
-                                <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  tx: {log.transactionId}
-                                </span>
-                              ) : null}
-                              <span className="ml-auto font-mono text-[10px] text-slate-500 dark:text-slate-400">
-                                {log.timestamp}
-                              </span>
-                            </div>
-                            <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
-                              {log.message}
-                            </pre>
-
-                            {canViewSensitive && log.rawPayload !== undefined ? (
-                              <details className="mt-2">
-                                <summary className="cursor-pointer text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-300">
-                                  Raw {log.logSource ?? 'debug'} JSON Payload
-                                </summary>
-                                <pre className="mt-1.5 max-h-60 overflow-auto rounded-md border border-slate-200 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100 dark:border-slate-800">
-                                  {JSON.stringify(log.rawPayload, null, 2)}
-                                </pre>
-                              </details>
-                            ) : null}
-                          </li>
+                            log={log}
+                            stepTransactionId={step.transactionId}
+                            canViewSensitive={canViewSensitive}
+                          />
                         ))}
                       </ul>
                     )}
                   </div>
                   );
                 })}
+              </div>
+            ) : null}
+
+            {nodeDetails.isInferredCrashNode && nodeDetails.inferredCrash ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-xs font-semibold text-rose-800 dark:text-rose-200">
+                    Uncaught Exception Correlated Logs ({nodeDetails.crashDebugLogs.length})
+                  </h3>
+                  {sourceEntries.length > 1 ? (
+                    <div
+                      className="flex flex-wrap items-center gap-1.5"
+                      role="group"
+                      aria-label="Filter crash logs by source"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSourceFilter('all')}
+                        aria-pressed={effectiveSourceFilter === 'all'}
+                        className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                          effectiveSourceFilter === 'all'
+                            ? 'border-slate-900 bg-slate-900 text-white dark:border-slate-100 dark:bg-slate-100 dark:text-slate-900'
+                            : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                        }`}
+                      >
+                        All ({totalDebugLogs})
+                      </button>
+                      {sourceEntries.map(([src, count]) => (
+                        <button
+                          key={`crash-filter-${src}`}
+                          type="button"
+                          onClick={() => setSourceFilter(src)}
+                          aria-pressed={effectiveSourceFilter === src}
+                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                            effectiveSourceFilter === src
+                              ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-500 dark:text-slate-950'
+                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                          }`}
+                        >
+                          {src} ({count})
+                        </button>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+
+                {(() => {
+                  const visibleCrashLogs =
+                    effectiveSourceFilter === 'all'
+                      ? nodeDetails.crashDebugLogs
+                      : nodeDetails.crashDebugLogs.filter(
+                          (l) => l.logSource === effectiveSourceFilter,
+                        );
+                  return (
+                    <div className="rounded-lg border border-rose-300 bg-rose-50/50 p-3 dark:border-rose-900/70 dark:bg-rose-950/25">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                            Aborted at Step #{nodeDetails.inferredCrash.failureStepNumber}
+                          </span>
+                          <span className="text-xs font-medium text-rose-900 dark:text-rose-200">
+                            Entered from {nodeDetails.inferredCrash.precedingNodeDisplayName} (
+                            {nodeDetails.inferredCrash.precedingOutcome})
+                          </span>
+                        </div>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          tx: {nodeDetails.inferredCrash.abortTransactionId || 'n/a'}
+                        </span>
+                      </div>
+
+                      {visibleCrashLogs.length === 0 ? (
+                        <p className="mt-2 text-[11px] text-slate-600 dark:text-slate-400">
+                          {nodeDetails.crashDebugLogs.length === 0
+                            ? `No correlated debug events in ${queriedSourcesLabel} for the abort transaction.`
+                            : `No ${effectiveSourceFilter} events for the abort transaction.`}
+                        </p>
+                      ) : (
+                        <ul className="mt-2.5 space-y-2">
+                          {visibleCrashLogs.map((log, logIdx) => (
+                            <DebugLogCard
+                              key={`crash-log-${logIdx}`}
+                              log={log}
+                              stepTransactionId={nodeDetails.inferredCrash!.abortTransactionId}
+                              canViewSensitive={canViewSensitive}
+                            />
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
             ) : null}
           </div>

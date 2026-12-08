@@ -1,7 +1,7 @@
 'use client';
 
 import type { CSSProperties, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
@@ -22,7 +22,7 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
-import { findSubTreePath } from '@/lib/graph/builder';
+import { findSubTreePath, resolveFailureTargetInBundle } from '@/lib/graph/builder';
 import {
   MAX_LOG_WINDOW_MS,
   TIME_WINDOW_PRESET_LABELS,
@@ -240,6 +240,10 @@ export function WorkbenchClient({
     initialTenants.find((t) => t.id === selectedTenantId) ?? initialTenants[0] ?? null;
   const isDemo = Boolean(selectedTenant?.isDemo || selectedTenant?.id === DEMO_TENANT_ID);
   const activeTraceWindow = trace ? resolveTraceWindow(trace.run, searchWindow) : null;
+  const failureTarget = useMemo(
+    () => resolveFailureTargetInBundle(journey, trace),
+    [journey, trace],
+  );
 
   function resetRunState() {
     activeRequestRef.current += 1;
@@ -1196,6 +1200,20 @@ export function WorkbenchClient({
     }
   }
 
+  function handleJumpToFailure() {
+    if (!failureTarget) return;
+    if (journey) {
+      let cursor: JourneyBundle | undefined = journey;
+      for (const segment of failureTarget.subTreePath) {
+        cursor = cursor?.nestedTrees?.[segment];
+      }
+      setSubTreePath(cursor ? failureTarget.subTreePath : []);
+      setActiveBundle(cursor ?? journey);
+    }
+    setActiveStepIndex(failureTarget.stepIndex);
+    setSelectedNodeId(failureTarget.nodeId);
+  }
+
   function handleInspectUser(principal: string) {
     setDrawerUserSeed(principal);
     setMfaDrawerOpen(true);
@@ -1454,6 +1472,8 @@ export function WorkbenchClient({
               trace={trace}
               activeStepIndex={activeStepIndex}
               onChangeStepIndex={handleChangeStepIndex}
+              failureTargetLabel={failureTarget?.displayName}
+              onJumpToFailure={failureTarget ? handleJumpToFailure : undefined}
             />
 
             <JourneyCanvas
