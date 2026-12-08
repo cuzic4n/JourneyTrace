@@ -21,6 +21,11 @@ import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import { findSubTreePath } from '@/lib/graph/builder';
+import {
+  MAX_LOG_WINDOW_MS,
+  TIME_WINDOW_PRESET_LABELS,
+  type TimeWindowPreset,
+} from '@/lib/logs/time-window';
 import type { JourneyRunSummary, JourneyTrace } from '@/lib/logs/provider';
 import {
   ALLOWED_DEBUG_LOG_SOURCES,
@@ -76,7 +81,7 @@ function resolveTraceWindow(
   if (Number.isFinite(startMs) && Number.isFinite(endMs) && endMs >= startMs) {
     const padMs = 5 * 60_000;
     const beginIso = new Date(startMs - padMs).toISOString();
-    const maxEndMs = Math.min(endMs + padMs, startMs - padMs + 7 * 24 * 60 * 60 * 1000);
+    const maxEndMs = Math.min(endMs + padMs, startMs - padMs + MAX_LOG_WINDOW_MS);
     const endIso = new Date(Math.max(maxEndMs, startMs + 1000)).toISOString();
     return { beginTime: beginIso, endTime: endIso };
   }
@@ -143,6 +148,13 @@ export function WorkbenchClient({
     const demo = initialTenants.find((t) => t.id === DEMO_TENANT_ID || t.isDemo);
     const initial = firstActiveReal ?? demo ?? initialTenants[0];
     return resolveTenantLogSources(initial?.logSources);
+  });
+  const [selectedPreset, setSelectedPreset] = useState<TimeWindowPreset>(() => {
+    const firstActiveReal = initialTenants.find((t) => !t.isDemo && t.isActive);
+    const demo = initialTenants.find((t) => t.id === DEMO_TENANT_ID || t.isDemo);
+    const initial = firstActiveReal ?? demo ?? initialTenants[0];
+    const initialIsDemo = Boolean(initial?.isDemo || initial?.id === DEMO_TENANT_ID);
+    return initialIsDemo ? '1h' : '15m';
   });
 
   const [runs, setRuns] = useState<JourneyRunSummary[]>([]);
@@ -382,6 +394,8 @@ export function WorkbenchClient({
     resetRunState();
     setSelectedTenantId(nextTenantId);
     const nextTenant = initialTenants.find((t) => t.id === nextTenantId);
+    const nextIsDemo = Boolean(nextTenant?.isDemo || nextTenant?.id === DEMO_TENANT_ID);
+    setSelectedPreset(nextIsDemo ? '1h' : '15m');
     setActiveDebugSources(resolveTenantLogSources(nextTenant?.logSources));
     setDrawerUserSeed(null);
     if (nextTenantId === DEMO_TENANT_ID) {
@@ -1292,12 +1306,14 @@ export function WorkbenchClient({
                 tenantName={selectedTenant?.name ?? 'Tenant'}
                 tenantFqdn={selectedTenant?.fqdn}
                 isDemo={isDemo}
+                initialPreset={selectedPreset}
                 runs={runs}
                 selectedTrackingId={selectedRun?.trackingId ?? null}
                 searching={searching}
                 searchError={searchError}
                 hasSearched={hasSearched}
                 onSearch={handleSearch}
+                onPresetChange={setSelectedPreset}
                 onSelectRun={handleSelectRun}
                 onInspectUser={handleInspectUser}
                 onCollapse={() => setRunsPanelCollapsed(true)}
@@ -1341,9 +1357,10 @@ export function WorkbenchClient({
               }}
               onSyncTree={handleSyncTree}
               onRetryJourney={selectedRun ? () => void handleSelectRun(selectedRun) : undefined}
+              recentWindowLabel={TIME_WINDOW_PRESET_LABELS[selectedPreset]}
               onLoadRecentRuns={
                 selectedTenant
-                  ? () => void handleSearch({ query: '', queryType: 'auto', preset: '24h' })
+                  ? () => void handleSearch({ query: '', queryType: 'auto', preset: selectedPreset })
                   : undefined
               }
               onSwitchToDemo={!isDemo ? handleSwitchToDemo : undefined}

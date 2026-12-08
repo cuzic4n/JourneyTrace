@@ -1,16 +1,19 @@
 import { HttpRequestError } from '@/lib/auth/rbac';
+import {
+  MAX_LOG_CHUNK_MS,
+  MAX_LOG_WINDOW_MS,
+  PRESET_DURATIONS_MS,
+  TIME_WINDOW_PRESET_LABELS,
+  TIME_WINDOW_PRESETS,
+  type TimeWindowPreset,
+} from './time-window';
 
-export const MAX_LOG_CHUNK_MS = 24 * 60 * 60 * 1000;
-export const MAX_LOG_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-
-export type TimeWindowPreset = '1h' | '6h' | '24h' | '72h' | '7d';
-
-const PRESET_DURATIONS_MS: Record<TimeWindowPreset, number> = {
-  '1h': 1 * 60 * 60 * 1000,
-  '6h': 6 * 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '72h': 72 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
+export {
+  MAX_LOG_CHUNK_MS,
+  MAX_LOG_WINDOW_MS,
+  TIME_WINDOW_PRESET_LABELS,
+  TIME_WINDOW_PRESETS,
+  type TimeWindowPreset,
 };
 
 export interface TimeWindowChunk {
@@ -48,7 +51,7 @@ function toEpochMs(value: Date | string | number, label: string): number {
 
 /**
  * Splits `[beginTime, endTime]` into contiguous `<= 24h` ISO-8601 intervals for PingOne AIC
- * `/monitoring/logs`, rejecting ranges exceeding 7 days (168 hours).
+ * `/monitoring/logs`, rejecting ranges exceeding 24 hours.
  */
 export function chunkTimeWindow(
   beginTime: Date | string | number,
@@ -64,7 +67,7 @@ export function chunkTimeWindow(
   if (endMs - beginMs > MAX_LOG_WINDOW_MS) {
     throw new HttpRequestError(
       400,
-      'Search time window cannot exceed 7 days (168 hours)',
+      'Search time window cannot exceed 24 hours',
       'TIME_WINDOW_TOO_LARGE',
     );
   }

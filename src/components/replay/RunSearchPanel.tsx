@@ -14,7 +14,12 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
-import type { TimeWindowPreset } from '@/lib/logs/chunker';
+import {
+  MAX_LOG_WINDOW_MS,
+  TIME_WINDOW_PRESET_LABELS,
+  TIME_WINDOW_PRESETS,
+  type TimeWindowPreset,
+} from '@/lib/logs/time-window';
 import type { JourneyRunSummary, SearchQueryType } from '@/lib/logs/provider';
 
 export interface RunSearchCriteria {
@@ -30,24 +35,24 @@ interface RunSearchPanelProps {
   tenantName: string;
   tenantFqdn?: string;
   isDemo: boolean;
+  initialPreset?: TimeWindowPreset;
   runs: JourneyRunSummary[];
   selectedTrackingId: string | null;
   searching: boolean;
   searchError: string | null;
   hasSearched: boolean;
   onSearch: (criteria: RunSearchCriteria) => void;
+  onPresetChange?: (preset: TimeWindowPreset) => void;
   onSelectRun: (run: JourneyRunSummary) => void;
   onInspectUser?: (principal: string) => void;
   onCollapse?: () => void;
 }
 
-const PRESET_OPTIONS: ReadonlyArray<{ value: TimeWindowPreset; label: string }> = [
-  { value: '1h', label: 'Last 1h' },
-  { value: '6h', label: 'Last 6h' },
-  { value: '24h', label: 'Last 24h' },
-  { value: '72h', label: 'Last 72h' },
-  { value: '7d', label: 'Last 7d' },
-];
+const PRESET_OPTIONS: ReadonlyArray<{ value: TimeWindowPreset; label: string }> =
+  TIME_WINDOW_PRESETS.map((value) => ({
+    value,
+    label: TIME_WINDOW_PRESET_LABELS[value],
+  }));
 
 function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '0ms';
@@ -96,19 +101,23 @@ export function RunSearchPanel({
   tenantName,
   tenantFqdn,
   isDemo,
+  initialPreset,
   runs,
   selectedTrackingId,
   searching,
   searchError,
   hasSearched,
   onSearch,
+  onPresetChange,
   onSelectRun,
   onInspectUser,
   onCollapse,
 }: RunSearchPanelProps) {
   const [query, setQuery] = useState(isDemo ? 'alice' : '');
   const [queryType, setQueryType] = useState<SearchQueryType>('auto');
-  const [windowMode, setWindowMode] = useState<TimeWindowPreset | 'custom'>('24h');
+  const [windowMode, setWindowMode] = useState<TimeWindowPreset | 'custom'>(
+    initialPreset ?? (isDemo ? '1h' : '15m'),
+  );
   const [beginLocal, setBeginLocal] = useState('');
   const [endLocal, setEndLocal] = useState('');
   const [treeFilter, setTreeFilter] = useState('');
@@ -131,8 +140,8 @@ export function RunSearchPanel({
         setValidationError('End time must be after start time.');
         return;
       }
-      if (endMs - beginMs > 7 * 24 * 60 * 60 * 1000) {
-        setValidationError('Custom log search window cannot exceed 7 days (168 hours).');
+      if (endMs - beginMs > MAX_LOG_WINDOW_MS) {
+        setValidationError('Custom log search window cannot exceed 24 hours.');
         return;
       }
       onSearch({
@@ -158,6 +167,7 @@ export function RunSearchPanel({
     setQuery('alice');
     setQueryType('auto');
     setWindowMode('1h');
+    onPresetChange?.('1h');
     setTreeFilter('');
     onSearch({
       query: 'alice',
@@ -263,7 +273,13 @@ export function RunSearchPanel({
                 <select
                   id="run-search-window"
                   value={windowMode}
-                  onChange={(e) => setWindowMode(e.target.value as TimeWindowPreset | 'custom')}
+                  onChange={(e) => {
+                    const nextValue = e.target.value as TimeWindowPreset | 'custom';
+                    setWindowMode(nextValue);
+                    if (nextValue !== 'custom') {
+                      onPresetChange?.(nextValue);
+                    }
+                  }}
                   className="min-h-8 w-full appearance-none rounded-lg border border-slate-300 bg-slate-50 py-1 pl-2.5 pr-7 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 >
                   {PRESET_OPTIONS.map((opt) => (
@@ -271,7 +287,7 @@ export function RunSearchPanel({
                       {opt.label}
                     </option>
                   ))}
-                  <option value="custom">Custom (max 7d)</option>
+                  <option value="custom">Custom (max 24h)</option>
                 </select>
                 <ChevronDown
                   className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"

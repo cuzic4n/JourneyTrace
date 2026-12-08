@@ -87,14 +87,12 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
         });
 
         pageCalls++;
-        const chunkIndex = parsed.searchParams.get('beginTime')?.startsWith('2026-12-01') ? 1 : 2;
-        if (chunkIndex === 1) {
-          // Always return a pagedResultsCookie to verify the 5-page cap stops pagination
+        if (pageCalls < MAX_LOG_PAGES) {
           return new Response(
             JSON.stringify({
               result: [
                 {
-                  timestamp: '2026-12-01T12:00:00.000Z',
+                  timestamp: `2026-12-01T0${pageCalls}:00:00.000Z`,
                   source: 'am-authentication',
                   payload: {
                     eventName: 'AM-NODE-LOGIN-COMPLETED',
@@ -121,11 +119,12 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
           );
         }
 
+        // Still return a pagedResultsCookie on page 5 to verify the 5-page cap stops pagination
         return new Response(
           JSON.stringify({
             result: [
               {
-                timestamp: '2026-12-02T01:00:00.000Z',
+                timestamp: '2026-12-01T09:00:00.000Z',
                 source: 'am-authentication',
                 payload: {
                   eventName: 'AM-TREE-LOGIN-COMPLETED',
@@ -137,7 +136,7 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
                 },
               },
             ],
-            pagedResultsCookie: null,
+            pagedResultsCookie: 'cookie-5-ignored',
           }),
           { status: 200 },
         );
@@ -150,15 +149,15 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       query: 'alice"admin',
       queryType: 'user',
       beginTime: '2026-12-01T00:00:00.000Z',
-      endTime: '2026-12-02T12:00:00.000Z', // 36h -> 2 chunks
+      endTime: '2026-12-01T12:00:00.000Z',
     });
 
     expect(runs).toHaveLength(1);
     expect(runs[0].trackingId).toBe('trk-paginated');
     expect(runs[0].status).toBe('success');
 
-    // Chunk 1 hit 5-page cap, Chunk 2 took 1 page => 6 total log calls
-    expect(logUrls).toHaveLength(MAX_LOG_PAGES + 1);
+    // Window hit 5-page cap despite cookie on page 5
+    expect(logUrls).toHaveLength(MAX_LOG_PAGES);
     for (const h of seenAuthHeaders) {
       expect(h.key).toBe('log-key-abc');
       expect(h.secret).toBe('log-secret-xyz');
@@ -171,6 +170,15 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     );
     expect(logUrls[0].searchParams.get('source')).toBe('am-authentication');
     expect(logUrls[1].searchParams.get('_pagedResultsCookie')).toBe('cookie-1');
+
+    // Enforce >24h window rejection
+    await expect(
+      provider.searchRuns({
+        query: 'alice',
+        beginTime: '2026-12-01T00:00:00.000Z',
+        endTime: '2026-12-02T12:00:00.000Z',
+      }),
+    ).rejects.toMatchObject({ code: 'TIME_WINDOW_TOO_LARGE' });
   });
 
   it('Pass 2 recovers pre-username am-authentication nodes and correlates am-everything logs with role redaction', async () => {

@@ -142,7 +142,7 @@ describe('Run search & trace API routes', () => {
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 
-  it('POST /runs/search returns runs, rejects >7d windows with 400, hashes audit target, and maps asleep 502 to 503', async () => {
+  it('POST /runs/search supports 15m preset, rejects >24h windows and disallowed presets with 400, records audit target, and maps asleep 502 to 503', async () => {
     await loginAs('tier2_support', 'tier2@example.com');
 
     const badWindowRes = await searchRunsPost(
@@ -152,12 +152,27 @@ describe('Run search & trace API routes', () => {
         body: JSON.stringify({
           query: 'alice',
           beginTime: '2026-12-01T00:00:00.000Z',
-          endTime: '2026-12-09T00:00:00.000Z',
+          endTime: '2026-12-02T01:00:00.000Z', // 25h > 24h cap
         }),
       }),
       { params: Promise.resolve({ id: TENANT_ID }) },
     );
     expect(badWindowRes.status).toBe(400);
+
+    for (const badPreset of ['72h', '7d']) {
+      const badPresetRes = await searchRunsPost(
+        new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            query: 'alice',
+            preset: badPreset,
+          }),
+        }),
+        { params: Promise.resolve({ id: TENANT_ID }) },
+      );
+      expect(badPresetRes.status).toBe(400);
+    }
 
     globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
       const parsed = new URL(url);
@@ -216,7 +231,24 @@ describe('Run search & trace API routes', () => {
     expect(body.runs).toHaveLength(1);
     expect(body.runs[0].trackingId).toBe('trk-abc');
 
-    expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
+    const preset15mRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query: '',
+          preset: '15m',
+        }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(preset15mRes.status).toBe(200);
+    const preset15mBody = await preset15mRes.json();
+    expect(
+      Date.parse(preset15mBody.window.endTime) - Date.parse(preset15mBody.window.beginTime),
+    ).toBe(15 * 60 * 1000);
+
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(2);
     expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
       action: 'runs.search',
       tenant_id: TENANT_ID,

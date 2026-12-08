@@ -69,6 +69,7 @@ interface JourneyCanvasProps {
   onSyncTree?: (treeName: string) => void;
   onRetryJourney?: () => void;
   onLoadRecentRuns?: () => void;
+  recentWindowLabel?: string;
   onSwitchToDemo?: () => void;
 }
 
@@ -220,6 +221,7 @@ export function JourneyCanvas({
   onSyncTree,
   onRetryJourney,
   onLoadRecentRuns,
+  recentWindowLabel,
   onSwitchToDemo,
 }: JourneyCanvasProps) {
   const [stackState, setStackState] = useState<{ rootKey: string; path: string[] }>({
@@ -465,7 +467,7 @@ export function JourneyCanvas({
                     ? 'Contacting PingOne AIC…'
                     : isDemo
                       ? 'Load Demo Runs'
-                      : 'Load Recent Runs from AIC (Last 24h)'}
+                      : `Load Recent Runs from AIC (${recentWindowLabel || 'Last 15m'})`}
                 </span>
               </button>
             ) : null}

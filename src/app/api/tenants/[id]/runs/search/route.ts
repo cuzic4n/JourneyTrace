@@ -5,7 +5,7 @@ import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
 import { DEMO_TENANT_ID, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { AicLogProvider } from '@/lib/logs/aic-provider';
-import { resolveTimeWindow } from '@/lib/logs/chunker';
+import { resolveTimeWindow, TIME_WINDOW_PRESETS } from '@/lib/logs/chunker';
 import type { LogProvider } from '@/lib/logs/provider';
 import {
   assertTenantActiveForLiveCall,
@@ -19,7 +19,7 @@ const searchRunsBodySchema = z.object({
   queryType: z.enum(['auto', 'user', 'trackingId', 'transactionId']).optional().default('auto'),
   beginTime: z.string().trim().optional(),
   endTime: z.string().trim().optional(),
-  preset: z.enum(['1h', '6h', '24h', '72h', '7d']).optional(),
+  preset: z.enum(TIME_WINDOW_PRESETS).optional(),
   treeName: z.string().trim().max(200).optional(),
   limit: z.number().int().min(1).max(200).optional(),
 });
