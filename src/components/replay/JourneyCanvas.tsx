@@ -2,7 +2,7 @@
 
 import '@xyflow/react/dist/style.css';
 
-import { memo, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import {
   Background,
@@ -16,6 +16,7 @@ import {
   type EdgeProps,
   type EdgeTypes,
   type NodeTypes,
+  type OnNodesChange,
 } from '@xyflow/react';
 import {
   AlertCircle,
@@ -26,6 +27,7 @@ import {
   Loader2,
   Play,
   RefreshCw,
+  RotateCcw,
   Settings,
   Sparkles,
 } from 'lucide-react';
@@ -37,6 +39,10 @@ import {
   type JourneyFlowNode,
   type JourneyNodeData,
 } from '@/lib/graph/builder';
+import {
+  computeEdgeAvoidanceOffset,
+  computeReadableNodePositions,
+} from '@/lib/graph/layout';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import { InnerTreeNavigationContext, JourneyNodeCard } from './JourneyNodeCard';
 
@@ -84,6 +90,8 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
   const isSelfLoop = Boolean(data?.isSelfLoop);
   const parallelIndex = data?.parallelIndex ?? 0;
   const parallelTotal = data?.parallelTotal ?? 1;
+  const avoidanceOffset = data?.avoidanceOffset ?? 0;
+  const isTraversed = Boolean(data?.traversed || data?.isActive || data?.isFailure);
 
   let edgePath: string;
   let labelX: number;
@@ -107,6 +115,13 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
     edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${midY} ${targetX} ${targetY}`;
     labelX = midX;
     labelY = (sourceY + 2 * midY + targetY) / 4;
+  } else if (Math.abs(avoidanceOffset) > 1) {
+    const midX = (sourceX + targetX) / 2;
+    const straightMidY = (sourceY + targetY) / 2;
+    const controlY = straightMidY + avoidanceOffset * 2;
+    edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${controlY} ${targetX} ${targetY}`;
+    labelX = midX;
+    labelY = straightMidY + avoidanceOffset;
   } else {
     const [bezierPath, bx, by] = getBezierPath({
       sourceX,
@@ -133,15 +148,20 @@ const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
               pointerEvents: 'none',
+              zIndex: isTraversed ? 20 : 4,
               backgroundColor:
                 typeof labelBgStyle?.fill === 'string' ? labelBgStyle.fill : '#1e293b',
               opacity:
-                typeof labelBgStyle?.fillOpacity === 'number' ? labelBgStyle.fillOpacity : 0.92,
+                typeof labelBgStyle?.fillOpacity === 'number'
+                  ? labelBgStyle.fillOpacity
+                  : isTraversed
+                    ? 0.94
+                    : 0.72,
               color: typeof labelStyle?.fill === 'string' ? labelStyle.fill : '#f8fafc',
-              fontSize: 11,
+              fontSize: 10,
               fontWeight: labelStyle?.fontWeight ?? 600,
             }}
-            className="nodrag nopan rounded-md border border-white/15 px-2 py-0.5 font-mono shadow-xs"
+            className="nodrag nopan rounded-md border border-white/15 px-1.5 py-0.5 font-mono leading-tight shadow-xs"
           >
             {labelStr}
           </div>
@@ -159,7 +179,7 @@ const EDGE_TYPES: EdgeTypes = {
   journeyEdge: JourneyEdgeComponent,
 };
 
-const FIT_VIEW_OPTIONS = { padding: 0.2, maxZoom: 1.15 };
+const FIT_VIEW_OPTIONS = { padding: 0.16, maxZoom: 1.15 };
 
 function miniMapNodeColor(node: JourneyFlowNode): string {
   const data = node.data as JourneyNodeData | undefined;
@@ -206,6 +226,9 @@ export function JourneyCanvas({
     rootKey: '',
     path: [],
   });
+  const [userPositionsByTree, setUserPositionsByTree] = useState<
+    Record<string, Record<string, { x: number; y: number }>>
+  >({});
 
   const activeSubPath = useMemo(() => {
     if (!journey) return [];
@@ -230,22 +253,79 @@ export function JourneyCanvas({
     return { breadcrumbs: chain, currentBundle: cursor };
   }, [journey, activeSubPath]);
 
+  const treeKey = currentBundle ? `${currentBundle.treeName}:${currentBundle.rev}` : '';
+
   const { nodes, edges } = useMemo(() => {
     if (!currentBundle) {
       return { nodes: [] as JourneyFlowNode[], edges: [] as JourneyFlowEdge[] };
     }
     const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex);
-    if (!selectedNodeId) {
-      return built;
-    }
+    const basePositions = computeReadableNodePositions(built.nodes);
+    const customPositions = treeKey ? userPositionsByTree[treeKey] ?? {} : {};
+
+    const positionedNodes = built.nodes.map((n) => ({
+      ...n,
+      position: customPositions[n.id] ?? basePositions.get(n.id) ?? n.position,
+      selected: n.id === selectedNodeId,
+      zIndex: n.id === selectedNodeId ? 15 : 10,
+    }));
+
+    const routedEdges = built.edges.map((e) => {
+      if (e.data?.isSelfLoop || (e.data?.parallelTotal ?? 1) > 1) {
+        return e;
+      }
+      const avoidanceOffset = computeEdgeAvoidanceOffset(e.source, e.target, positionedNodes);
+      return {
+        ...e,
+        data: e.data ? { ...e.data, avoidanceOffset } : undefined,
+      };
+    });
+
     return {
-      nodes: built.nodes.map((n) => ({
-        ...n,
-        selected: n.id === selectedNodeId,
-      })),
-      edges: built.edges,
+      nodes: positionedNodes,
+      edges: routedEdges,
     };
-  }, [currentBundle, trace, activeStepIndex, selectedNodeId]);
+  }, [currentBundle, trace, activeStepIndex, selectedNodeId, treeKey, userPositionsByTree]);
+
+  const hasCustomPositions = Boolean(
+    treeKey &&
+      userPositionsByTree[treeKey] &&
+      Object.keys(userPositionsByTree[treeKey]).length > 0,
+  );
+
+  const handleNodesChange: OnNodesChange<JourneyFlowNode> = useCallback(
+    (changes) => {
+      if (!treeKey) return;
+      const positionChanges = changes
+        .getByType('position')
+        .filter((change) => Boolean(change.position));
+      if (positionChanges.length === 0) return;
+
+      setUserPositionsByTree((prev) => {
+        const currentTreePositions = { ...(prev[treeKey] ?? {}) };
+        for (const change of positionChanges) {
+          if (change.position) {
+            currentTreePositions[change.id] = change.position;
+          }
+        }
+        return {
+          ...prev,
+          [treeKey]: currentTreePositions,
+        };
+      });
+    },
+    [treeKey],
+  );
+
+  const handleResetLayout = useCallback(() => {
+    if (!treeKey) return;
+    setUserPositionsByTree((prev) => {
+      if (!(treeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[treeKey];
+      return next;
+    });
+  }, [treeKey]);
 
   function handleOpenInnerTree(treeName: string) {
     if (!journey || !currentBundle?.nestedTrees?.[treeName]) {
@@ -509,6 +589,22 @@ export function JourneyCanvas({
             </span>
           </div>
 
+          <span className="hidden rounded-md border border-slate-200/80 bg-white/80 px-2 py-0.5 text-[11px] text-slate-500 dark:border-slate-700/80 dark:bg-slate-900/80 dark:text-slate-400 xl:inline-flex">
+            Drag nodes to rearrange
+          </span>
+
+          {hasCustomPositions ? (
+            <button
+              type="button"
+              onClick={handleResetLayout}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              title="Restore default spaced layout"
+            >
+              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Reset Layout</span>
+            </button>
+          ) : null}
+
           {userRole === 'iam_engineer' && !isDemo && onSyncTree ? (
             <button
               type="button"
@@ -536,9 +632,10 @@ export function JourneyCanvas({
               edges={edges}
               nodeTypes={NODE_TYPES}
               edgeTypes={EDGE_TYPES}
-              nodesDraggable={false}
+              nodesDraggable={true}
               nodesConnectable={false}
               elementsSelectable={true}
+              onNodesChange={handleNodesChange}
               fitView={true}
               fitViewOptions={FIT_VIEW_OPTIONS}
               minZoom={0.2}

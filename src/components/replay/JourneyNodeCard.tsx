@@ -114,7 +114,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
 
     return (
       <div
-        className={`relative flex min-w-[132px] items-center justify-center gap-2 rounded-full border-2 px-4 py-2 text-xs font-semibold transition-all ${pillStyle} ${
+        className={`relative flex min-w-[132px] cursor-grab items-center justify-center gap-2 rounded-full border-2 px-4 py-2 text-xs font-semibold transition-all active:cursor-grabbing ${pillStyle} ${
           selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
         }`}
       >
@@ -154,7 +154,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
 
   return (
     <div
-      className={`relative w-[252px] rounded-xl border-2 p-3 text-left transition-all ${containerClass} ${
+      className={`relative w-[252px] cursor-grab rounded-xl border-2 p-3 text-left transition-all active:cursor-grabbing ${containerClass} ${
         selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
       }`}
     >
@@ -286,7 +286,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
                 e.stopPropagation();
                 openInnerTree(data.innerTreeName!);
               }}
-              className="nodrag nopan inline-flex min-h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70"
+              className="nodrag nopan inline-flex min-h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70"
             >
               <GitBranch className="h-3 w-3" aria-hidden="true" />
               <span>Open Inner Tree</span>

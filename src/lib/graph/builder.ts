@@ -45,6 +45,7 @@ export interface JourneyEdgeData extends Record<string, unknown> {
   stepNumbers: number[];
   parallelIndex: number;
   parallelTotal: number;
+  avoidanceOffset?: number;
 }
 
 export type JourneyFlowNode = Node<JourneyNodeData, 'journeyNode'>;
