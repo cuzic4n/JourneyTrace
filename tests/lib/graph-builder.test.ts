@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { getDemoJourney, FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/logs/correlator';
-import { buildReactFlowGraph, type JourneyNodeData } from '@/lib/graph/builder';
+import {
+  buildReactFlowGraph,
+  findSubTreePath,
+  resolveNodeContextInBundle,
+  type JourneyNodeData,
+} from '@/lib/graph/builder';
 
 describe('buildReactFlowGraph', () => {
   it('preserves exact (x, y) coordinates from treeJson.nodes and staticNodes and marks untraversed when trace is null', () => {
@@ -229,5 +234,110 @@ describe('buildReactFlowGraph', () => {
       durationMs: 45000,
       isCurrentStep: true,
     });
+  });
+});
+
+describe('resolveNodeContextInBundle', () => {
+  it('resolves nested-tree nodes like node-mfa-push-wait when viewing the root ComplexLoginJourney bundle', async () => {
+    const provider = new FixtureLogProvider();
+    const rootBundle = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const pushTrace = await provider.getRunTrace({
+      trackingId: 'trk-demo-push-abandoned-002',
+      role: 'iam_engineer',
+    });
+
+    const matchingSteps = pushTrace.steps.filter((s) => s.nodeId === 'node-mfa-push-wait');
+    const resolved = resolveNodeContextInBundle(
+      rootBundle,
+      rootBundle,
+      'node-mfa-push-wait',
+      matchingSteps,
+    );
+
+    expect(resolved).not.toBeNull();
+    expect(resolved!.treeName).toBe('MFA_Chooser_SubTree');
+    expect(resolved!.displayName).toBe('Wait for Push Approval');
+    expect(resolved!.nodeType).toBe('PollingWaitNode');
+    expect(resolved!.nodeConfig).toMatchObject({
+      _id: 'node-mfa-push-wait',
+      nodeType: 'PollingWaitNode',
+      secondsToWait: 15,
+    });
+    expect(resolved!.outcomes).toEqual(
+      expect.arrayContaining([
+        ['WAITING', 'node-mfa-push-wait'],
+        ['DONE', AIC_SUCCESS_NODE_ID],
+        ['EXPIRED', AIC_FAILURE_NODE_ID],
+      ]),
+    );
+  });
+
+  it('resolves parent-tree scripted nodes with decodedScript even when activeBundle is a nested sub-tree', async () => {
+    const provider = new FixtureLogProvider();
+    const rootBundle = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const subBundle = rootBundle.nestedTrees.MFA_Chooser_SubTree;
+    const failTrace = await provider.getRunTrace({
+      trackingId: 'trk-demo-script-fail-001',
+      role: 'iam_engineer',
+    });
+
+    const matchingSteps = failTrace.steps.filter((s) => s.nodeId === 'node-script-device-risk');
+    const resolved = resolveNodeContextInBundle(
+      rootBundle,
+      subBundle,
+      'node-script-device-risk',
+      matchingSteps,
+    );
+
+    expect(resolved).not.toBeNull();
+    expect(resolved!.treeName).toBe('ComplexLoginJourney');
+    expect(resolved!.nodeType).toBe('ScriptedDecisionNode');
+    expect(resolved!.decodedScript?.name).toBe('CheckDeviceRiskAndRoute');
+    expect(resolved!.decodedScript?.script).toContain('deviceProfile.trustScore');
+  });
+
+  it('prefers activeBundle for static nodes and falls back to matching step metadata for unconfigured nodes', () => {
+    const rootBundle = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const subBundle = rootBundle.nestedTrees.MFA_Chooser_SubTree;
+
+    const staticResolved = resolveNodeContextInBundle(
+      rootBundle,
+      subBundle,
+      AIC_SUCCESS_NODE_ID,
+      [],
+    );
+    expect(staticResolved).not.toBeNull();
+    expect(staticResolved!.treeName).toBe('MFA_Chooser_SubTree');
+    expect(staticResolved!.isStatic).toBe(true);
+    expect(staticResolved!.nodeType).toBe('Success');
+
+    const fallbackResolved = resolveNodeContextInBundle(
+      rootBundle,
+      rootBundle,
+      'node-removed-from-tree',
+      [
+        {
+          index: 1,
+          timestamp: '2026-12-07T08:00:00.000Z',
+          durationFromPrevMs: 25,
+          nodeId: 'node-removed-from-tree',
+          displayName: 'Legacy Custom Node',
+          nodeType: 'LegacyDecisionNode',
+          nodeOutcome: 'true',
+          transactionId: 'tx-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+      ],
+    );
+
+    expect(fallbackResolved).not.toBeNull();
+    expect(fallbackResolved!.displayName).toBe('Legacy Custom Node');
+    expect(fallbackResolved!.nodeType).toBe('LegacyDecisionNode');
+
+    expect(findSubTreePath(rootBundle, 'ComplexLoginJourney')).toEqual([]);
+    expect(findSubTreePath(rootBundle, 'MFA_Chooser_SubTree')).toEqual(['MFA_Chooser_SubTree']);
+    expect(findSubTreePath(rootBundle, 'MissingTree')).toBeNull();
   });
 });

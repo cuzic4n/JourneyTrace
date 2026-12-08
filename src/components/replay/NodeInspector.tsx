@@ -11,12 +11,14 @@ import {
   Terminal,
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
-import type { DecodedScript, JourneyBundle } from '@/lib/aic/journeys';
-import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
+import type { JourneyBundle } from '@/lib/aic/journeys';
+import { resolveNodeContextInBundle } from '@/lib/graph/builder';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
 
 interface NodeInspectorProps {
-  bundle: JourneyBundle | null;
+  rootBundle?: JourneyBundle | null;
+  activeBundle?: JourneyBundle | null;
+  bundle?: JourneyBundle | null;
   trace: JourneyTrace | null;
   selectedNodeId: string | null;
   activeStepIndex: number | null;
@@ -25,13 +27,6 @@ interface NodeInspectorProps {
 }
 
 type InspectorTabId = 'overview' | 'config' | 'script';
-
-function asRecord(value: unknown): Record<string, unknown> {
-  if (value && typeof value === 'object' && !Array.isArray(value)) {
-    return value as Record<string, unknown>;
-  }
-  return {};
-}
 
 function formatDurationMs(ms: number): string {
   if (!Number.isFinite(ms) || ms < 0) return '0ms';
@@ -69,6 +64,8 @@ function getLogLevelBadge(level: string): string {
 }
 
 export function NodeInspector({
+  rootBundle,
+  activeBundle,
   bundle,
   trace,
   selectedNodeId,
@@ -89,114 +86,33 @@ export function NodeInspector({
       : null;
 
   const effectiveNodeId = selectedNodeId ?? activeScrubStep?.nodeId ?? trace?.run.lastNodeId ?? null;
+  const effectiveRoot = rootBundle ?? bundle ?? null;
+  const effectiveActive = activeBundle ?? bundle ?? rootBundle ?? null;
 
   const nodeDetails = useMemo(() => {
-    if (!bundle || !effectiveNodeId) {
+    if ((!effectiveRoot && !effectiveActive) || !effectiveNodeId) {
       return null;
     }
 
-    const treeNodes = asRecord(bundle.treeJson.nodes);
-    const staticNodes = asRecord(bundle.treeJson.staticNodes);
-    const nodesJson = asRecord(bundle.nodesJson);
-    const scriptsJson = asRecord(bundle.scriptsJson);
-
-    const treeMeta = asRecord(treeNodes[effectiveNodeId]);
-    const isStatic = Boolean(staticNodes[effectiveNodeId]) && !treeNodes[effectiveNodeId];
-    const nodeConfig = asRecord(nodesJson[effectiveNodeId]);
-
-    const nodeType = isStatic
-      ? effectiveNodeId === 'startNode'
-        ? 'StartNode'
-        : effectiveNodeId === AIC_SUCCESS_NODE_ID
-          ? 'Success'
-          : effectiveNodeId === AIC_FAILURE_NODE_ID
-            ? 'Failure'
-            : 'StaticNode'
-      : (typeof treeMeta.nodeType === 'string' && treeMeta.nodeType) ||
-        (typeof nodeConfig.nodeType === 'string' && nodeConfig.nodeType) ||
-        (typeof asRecord(nodeConfig._type)._id === 'string'
-          ? String(asRecord(nodeConfig._type)._id)
-          : '') ||
-        'UnknownNode';
-
-    const displayName = isStatic
-      ? effectiveNodeId === 'startNode'
-        ? 'Start'
-        : effectiveNodeId === AIC_SUCCESS_NODE_ID
-          ? 'Success'
-          : effectiveNodeId === AIC_FAILURE_NODE_ID
-            ? 'Failure'
-            : effectiveNodeId
-      : (typeof treeMeta.displayName === 'string' && treeMeta.displayName) ||
-        (typeof nodeConfig.displayName === 'string' && nodeConfig.displayName) ||
-        nodeType;
-
-    const connections = asRecord(treeMeta.connections) as Record<string, string>;
-    const outcomes = Object.entries(connections).filter(
-      ([, target]) => typeof target === 'string' && target.length > 0,
-    );
-
-    const pageChildren = Array.isArray(nodeConfig.nodes)
-      ? nodeConfig.nodes
-          .map((raw) => {
-            const c = asRecord(raw);
-            const cid =
-              (typeof c._id === 'string' && c._id) || (typeof c.id === 'string' && c.id) || '';
-            if (!cid) return null;
-            const cConfig = asRecord(nodesJson[cid]);
-            return {
-              id: cid,
-              nodeType:
-                (typeof c.nodeType === 'string' && c.nodeType) ||
-                (typeof cConfig.nodeType === 'string' && cConfig.nodeType) ||
-                'Node',
-              displayName:
-                (typeof c.displayName === 'string' && c.displayName) ||
-                (typeof cConfig.displayName === 'string' && cConfig.displayName) ||
-                cid,
-              config: cConfig,
-            };
-          })
-          .filter((item): item is NonNullable<typeof item> => item !== null)
-      : [];
-
-    const innerTreeName =
-      nodeType === 'InnerTreeEvaluatorNode' && typeof nodeConfig.tree === 'string'
-        ? nodeConfig.tree.trim()
-        : null;
-
-    const scriptId =
-      typeof nodeConfig.script === 'string' &&
-      nodeConfig.script.trim() &&
-      nodeConfig.script.trim() !== '[none]'
-        ? nodeConfig.script.trim()
-        : null;
-
-    const decodedScript =
-      scriptId && scriptsJson[scriptId] && typeof scriptsJson[scriptId] === 'object'
-        ? (scriptsJson[scriptId] as DecodedScript)
-        : null;
-
     const matchingSteps = (trace?.steps ?? []).filter((s) => s.nodeId === effectiveNodeId);
+    const resolved = resolveNodeContextInBundle(
+      effectiveRoot,
+      effectiveActive,
+      effectiveNodeId,
+      matchingSteps,
+    );
+    if (!resolved) {
+      return null;
+    }
+
     const highlightedLines = extractLineNumbersFromLogs(matchingSteps);
 
     return {
-      nodeId: effectiveNodeId,
-      displayName,
-      nodeType,
-      isStatic,
-      treeMeta,
-      nodeConfig,
-      outcomes,
-      pageChildren,
-      innerTreeName,
-      hasNestedTree: Boolean(innerTreeName && bundle.nestedTrees?.[innerTreeName]),
-      scriptId,
-      decodedScript,
+      ...resolved,
       matchingSteps,
       highlightedLines,
     };
-  }, [bundle, effectiveNodeId, trace]);
+  }, [effectiveRoot, effectiveActive, effectiveNodeId, trace]);
 
   const tabOrder: InspectorTabId[] = ['overview', 'config', 'script'];
 
@@ -219,7 +135,7 @@ export function NodeInspector({
     }
   }
 
-  if (!bundle || !nodeDetails) {
+  if ((!effectiveRoot && !effectiveActive) || !nodeDetails) {
     return (
       <section
         aria-label="Node inspector"
@@ -254,6 +170,9 @@ export function NodeInspector({
             </h2>
             <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
               {nodeDetails.nodeType}
+            </span>
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+              {nodeDetails.treeName}
             </span>
           </div>
           <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">

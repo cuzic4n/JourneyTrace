@@ -1,5 +1,5 @@
 import type { Edge, Node } from '@xyflow/react';
-import type { JourneyBundle } from '@/lib/aic/journeys';
+import type { DecodedScript, JourneyBundle } from '@/lib/aic/journeys';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
 
@@ -548,4 +548,233 @@ export function buildReactFlowGraph(
   });
 
   return { nodes, edges };
+}
+
+export interface ResolvedInspectorNodeContext {
+  bundle: JourneyBundle;
+  treeName: string;
+  nodeId: string;
+  displayName: string;
+  nodeType: string;
+  isStatic: boolean;
+  treeMeta: Record<string, unknown>;
+  nodeConfig: Record<string, unknown>;
+  outcomes: Array<[string, string]>;
+  pageChildren: Array<{
+    id: string;
+    nodeType: string;
+    displayName: string;
+    config: Record<string, unknown>;
+  }>;
+  innerTreeName: string | null;
+  hasNestedTree: boolean;
+  scriptId: string | null;
+  decodedScript: DecodedScript | null;
+}
+
+function hasRegularNodeInBundle(bundle: JourneyBundle, nodeId: string): boolean {
+  const treeNodes = asRecord(bundle.treeJson.nodes);
+  const nodesJson = asRecord(bundle.nodesJson);
+  return Boolean(treeNodes[nodeId] || nodesJson[nodeId]);
+}
+
+function hasStaticNodeInBundle(bundle: JourneyBundle, nodeId: string): boolean {
+  const staticNodes = asRecord(bundle.treeJson.staticNodes);
+  return Boolean(staticNodes[nodeId]);
+}
+
+function findOwnerBundleRecursive(
+  bundle: JourneyBundle,
+  predicate: (candidate: JourneyBundle) => boolean,
+  visited = new Set<string>(),
+): JourneyBundle | null {
+  if (visited.has(bundle.treeName)) {
+    return null;
+  }
+  visited.add(bundle.treeName);
+
+  if (predicate(bundle)) {
+    return bundle;
+  }
+
+  for (const nested of Object.values(bundle.nestedTrees ?? {})) {
+    const found = findOwnerBundleRecursive(nested, predicate, visited);
+    if (found) {
+      return found;
+    }
+  }
+  return null;
+}
+
+/**
+ * Resolves the owning `JourneyBundle`, node metadata, outcomes, `PageNode` children,
+ * `InnerTreeEvaluatorNode` target, and decoded script for `nodeId` by searching
+ * `activeBundle` first and then recursively searching `rootBundle.nestedTrees`.
+ */
+export function resolveNodeContextInBundle(
+  rootBundle: JourneyBundle | null,
+  activeBundle: JourneyBundle | null,
+  nodeId: string,
+  matchingSteps: JourneyTraceStep[] = [],
+): ResolvedInspectorNodeContext | null {
+  const fallbackBundle = activeBundle ?? rootBundle;
+  if (!fallbackBundle || !nodeId) {
+    return null;
+  }
+
+  let owner: JourneyBundle | null = null;
+
+  if (activeBundle && hasRegularNodeInBundle(activeBundle, nodeId)) {
+    owner = activeBundle;
+  } else if (rootBundle) {
+    owner = findOwnerBundleRecursive(rootBundle, (b) => hasRegularNodeInBundle(b, nodeId));
+  }
+
+  if (!owner) {
+    if (activeBundle && hasStaticNodeInBundle(activeBundle, nodeId)) {
+      owner = activeBundle;
+    } else if (rootBundle) {
+      owner = findOwnerBundleRecursive(rootBundle, (b) => hasStaticNodeInBundle(b, nodeId));
+    }
+  }
+
+  const resolvedBundle = owner ?? fallbackBundle;
+  const treeNodes = asRecord(resolvedBundle.treeJson.nodes);
+  const staticNodes = asRecord(resolvedBundle.treeJson.staticNodes);
+  const nodesJson = asRecord(resolvedBundle.nodesJson);
+  const scriptsJson = asRecord(resolvedBundle.scriptsJson);
+
+  const treeMeta = asRecord(treeNodes[nodeId]);
+  const isStatic = Boolean(staticNodes[nodeId]) && !treeNodes[nodeId];
+  const nodeConfig = asRecord(nodesJson[nodeId]);
+  const firstStep = matchingSteps[0];
+
+  let nodeType: string;
+  let displayName: string;
+
+  if (isStatic) {
+    const staticDesc = getStaticNodeDescriptor(nodeId);
+    nodeType = staticDesc.nodeType;
+    displayName = staticDesc.displayName;
+  } else {
+    const hasConfiguredType =
+      (typeof treeMeta.nodeType === 'string' && treeMeta.nodeType.trim().length > 0) ||
+      (typeof nodeConfig.nodeType === 'string' && nodeConfig.nodeType.trim().length > 0) ||
+      (typeof asRecord(nodeConfig._type)._id === 'string' &&
+        String(asRecord(nodeConfig._type)._id).trim().length > 0);
+
+    nodeType = hasConfiguredType
+      ? extractNodeType(treeMeta, nodeConfig)
+      : firstStep?.nodeType?.trim() || 'UnknownNode';
+
+    const hasConfiguredName =
+      (typeof treeMeta.displayName === 'string' && treeMeta.displayName.trim().length > 0) ||
+      (typeof nodeConfig.displayName === 'string' && nodeConfig.displayName.trim().length > 0) ||
+      (typeof asRecord(nodeConfig._type).name === 'string' &&
+        String(asRecord(nodeConfig._type).name).trim().length > 0);
+
+    displayName = hasConfiguredName
+      ? extractDisplayName(nodeId, nodeType, treeMeta, nodeConfig)
+      : firstStep?.displayName?.trim() || nodeType;
+  }
+
+  const connections = extractConnections(treeMeta);
+  const outcomes = Object.entries(connections);
+
+  const pageChildren = Array.isArray(nodeConfig.nodes)
+    ? nodeConfig.nodes
+        .map((raw) => {
+          const c = asRecord(raw);
+          const cid =
+            (typeof c._id === 'string' && c._id.trim()) ||
+            (typeof c.id === 'string' && c.id.trim()) ||
+            '';
+          if (!cid) return null;
+          const cConfig = asRecord(nodesJson[cid]);
+          return {
+            id: cid,
+            nodeType:
+              (typeof c.nodeType === 'string' && c.nodeType.trim()) ||
+              (typeof cConfig.nodeType === 'string' && cConfig.nodeType.trim()) ||
+              (typeof asRecord(cConfig._type)._id === 'string'
+                ? String(asRecord(cConfig._type)._id).trim()
+                : '') ||
+              'Node',
+            displayName:
+              (typeof c.displayName === 'string' && c.displayName.trim()) ||
+              (typeof cConfig.displayName === 'string' && cConfig.displayName.trim()) ||
+              cid,
+            config: cConfig,
+          };
+        })
+        .filter((item): item is NonNullable<typeof item> => item !== null)
+    : [];
+
+  const innerTreeName =
+    nodeType === 'InnerTreeEvaluatorNode'
+      ? (typeof nodeConfig.tree === 'string' && nodeConfig.tree.trim()) ||
+        (typeof treeMeta.tree === 'string' && treeMeta.tree.trim()) ||
+        null
+      : null;
+
+  const hasNestedTree = Boolean(
+    innerTreeName &&
+      (resolvedBundle.nestedTrees?.[innerTreeName] || rootBundle?.nestedTrees?.[innerTreeName]),
+  );
+
+  const scriptId =
+    typeof nodeConfig.script === 'string' &&
+    nodeConfig.script.trim() &&
+    nodeConfig.script.trim() !== '[none]'
+      ? nodeConfig.script.trim()
+      : null;
+
+  const decodedScript =
+    scriptId && scriptsJson[scriptId] && typeof scriptsJson[scriptId] === 'object'
+      ? (scriptsJson[scriptId] as DecodedScript)
+      : null;
+
+  return {
+    bundle: resolvedBundle,
+    treeName: resolvedBundle.treeName,
+    nodeId,
+    displayName,
+    nodeType,
+    isStatic,
+    treeMeta,
+    nodeConfig,
+    outcomes,
+    pageChildren,
+    innerTreeName,
+    hasNestedTree,
+    scriptId,
+    decodedScript,
+  };
+}
+
+/** Finds the breadcrumb sub-tree path from `rootBundle` to `targetTreeName`, or `null` if absent. */
+export function findSubTreePath(
+  rootBundle: JourneyBundle | null,
+  targetTreeName: string,
+  visited = new Set<string>(),
+): string[] | null {
+  if (!rootBundle || visited.has(rootBundle.treeName)) {
+    return null;
+  }
+  visited.add(rootBundle.treeName);
+
+  if (rootBundle.treeName === targetTreeName) {
+    return [];
+  }
+
+  for (const [childName, childBundle] of Object.entries(rootBundle.nestedTrees ?? {})) {
+    if (childName === targetTreeName || childBundle.treeName === targetTreeName) {
+      return [childName];
+    }
+    const subPath = findSubTreePath(childBundle, targetTreeName, visited);
+    if (subPath !== null) {
+      return [childName, ...subPath];
+    }
+  }
+  return null;
 }

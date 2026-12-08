@@ -117,6 +117,7 @@ export function UserMfaDrawer({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastAutoFetchedRef = useRef<string>('');
+  const requestSeqRef = useRef(0);
 
   const defaultSeed = initialUserId?.trim() || (isDemo ? 'alice' : '');
   const seedKey = `${tenantId}::${defaultSeed}`;
@@ -131,6 +132,7 @@ export function UserMfaDrawer({
         return;
       }
 
+      const reqId = ++requestSeqRef.current;
       setLoading(true);
       setError(null);
       try {
@@ -143,6 +145,8 @@ export function UserMfaDrawer({
           code?: string;
           httpStatus?: number | null;
         };
+
+        if (reqId !== requestSeqRef.current) return;
 
         if (res.status === 502 || res.status === 503 || data.code === 'TENANT_ASLEEP') {
           const msg =
@@ -160,9 +164,12 @@ export function UserMfaDrawer({
 
         setSnapshot(data.snapshot);
       } catch {
+        if (reqId !== requestSeqRef.current) return;
         setError('Network error while fetching live user & MFA snapshot.');
       } finally {
-        setLoading(false);
+        if (reqId === requestSeqRef.current) {
+          setLoading(false);
+        }
       }
     },
     [tenantId, onTenantAsleep],
@@ -174,6 +181,7 @@ export function UserMfaDrawer({
     if (!dialog) return;
 
     if (!open) {
+      lastAutoFetchedRef.current = '';
       if (dialog.open) {
         dialog.close();
       }
@@ -189,9 +197,9 @@ export function UserMfaDrawer({
     }
 
     let cancelled = false;
-    lastAutoFetchedRef.current = seedKey;
     void Promise.resolve().then(() => {
       if (!cancelled) {
+        lastAutoFetchedRef.current = seedKey;
         void fetchSnapshot(defaultSeed);
       }
     });

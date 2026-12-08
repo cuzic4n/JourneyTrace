@@ -18,6 +18,7 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
+import { findSubTreePath } from '@/lib/graph/builder';
 import type { JourneyRunSummary, JourneyTrace } from '@/lib/logs/provider';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { JourneyCanvas } from './JourneyCanvas';
@@ -544,17 +545,23 @@ export function WorkbenchClient({
             />
 
             <NodeInspector
-              bundle={activeBundle ?? journey}
+              rootBundle={journey}
+              activeBundle={activeBundle ?? journey}
               trace={trace}
               selectedNodeId={selectedNodeId}
               activeStepIndex={activeStepIndex}
               userRole={user.role}
               onOpenInnerTree={(treeName) => {
-                const current = activeBundle ?? journey;
-                const next = current?.nestedTrees?.[treeName];
-                if (next) {
-                  setSubTreePath((prev) => [...prev, treeName]);
-                  setActiveBundle(next);
+                if (!journey) return;
+                const nextPath = findSubTreePath(journey, treeName);
+                if (!nextPath) return;
+                let cursor: JourneyBundle | undefined = journey;
+                for (const segment of nextPath) {
+                  cursor = cursor?.nestedTrees?.[segment];
+                }
+                if (cursor) {
+                  setSubTreePath(nextPath);
+                  setActiveBundle(cursor);
                   setSelectedNodeId(null);
                 }
               }}
