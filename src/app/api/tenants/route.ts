@@ -1,0 +1,73 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { recordAuditLog } from '@/lib/audit';
+import { handleRouteError, requireRole, requireSession } from '@/lib/auth/rbac';
+import { createTenant, listTenantsSafe } from '@/lib/tenants/repository';
+import { evaluateTenantSchedule, tenantScheduleSchema } from '@/lib/tenants/schedule';
+
+export const dynamic = 'force-dynamic';
+
+const createTenantBodySchema = z.object({
+  name: z.string().trim().min(1, 'Tenant name is required').max(120),
+  fqdn: z.string().trim().min(1, 'Tenant FQDN is required').max(255),
+  realm: z.string().trim().min(1).max(64).optional(),
+  serviceAccountId: z.string().trim().min(1, 'Service Account ID is required').max(255),
+  serviceAccountJwk: z.string().trim().min(1, 'Service Account JWK is required'),
+  logApiKey: z.string().trim().min(1, 'Log API key is required').max(255),
+  logApiSecret: z.string().trim().min(1, 'Log API secret is required'),
+  managedUserObject: z.string().trim().max(120).nullable().optional(),
+  usernameAttribute: z.string().trim().max(120).nullable().optional(),
+  emailAttribute: z.string().trim().max(120).nullable().optional(),
+  isActive: z.boolean().optional(),
+  schedule: tenantScheduleSchema.nullable().optional(),
+});
+
+export async function GET() {
+  try {
+    await requireSession();
+    const tenantList = await listTenantsSafe();
+    const now = new Date();
+    return NextResponse.json(
+      {
+        tenants: tenantList.map((tenant) => ({
+          ...tenant,
+          scheduleStatus: evaluateTenantSchedule(tenant.schedule, tenant.isActive, now),
+        })),
+      },
+      { status: 200 },
+    );
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
+
+export async function POST(request: Request) {
+  try {
+    const actor = await requireRole(['iam_engineer']);
+    const body = await request.json();
+    const parsed = createTenantBodySchema.parse(body);
+
+    const tenant = await createTenant({
+      ...parsed,
+      createdBy: actor.id,
+    });
+
+    await recordAuditLog({
+      actor,
+      tenantId: tenant.id,
+      action: 'tenant.create',
+    });
+
+    return NextResponse.json(
+      {
+        tenant: {
+          ...tenant,
+          scheduleStatus: evaluateTenantSchedule(tenant.schedule, tenant.isActive),
+        },
+      },
+      { status: 201 },
+    );
+  } catch (err) {
+    return handleRouteError(err);
+  }
+}
