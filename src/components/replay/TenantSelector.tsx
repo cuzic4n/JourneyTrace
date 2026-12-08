@@ -255,11 +255,7 @@ export function TenantSelector({
     : [...DEFAULT_DEBUG_LOG_SOURCES];
   const effectiveActiveSources = activeDebugSources ?? tenantDefaultSources;
   const displayedSources = ALLOWED_DEBUG_LOG_SOURCES.filter(
-    (src) =>
-      src === 'am-everything' ||
-      src === 'idm-everything' ||
-      tenantDefaultSources.includes(src) ||
-      effectiveActiveSources.includes(src),
+    (src) => src === 'am-everything' || effectiveActiveSources.includes(src),
   );
 
   return (

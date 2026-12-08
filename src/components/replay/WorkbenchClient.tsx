@@ -777,8 +777,8 @@ export function WorkbenchClient({
           setActiveBundle(null);
           setSubTreePath([]);
           if (!journeyUrl) {
-            journeyFailureMsg = 'This authentication run did not record a journey treeName.';
-            setJourneyError(journeyFailureMsg);
+            journeyFailureMsg = null;
+            setJourneyError(null);
           } else if (journeyResult && !journeyResult.res.ok) {
             const failure = describeApiFailure({
               httpStatus: journeyResult.res.status,
@@ -1350,6 +1350,7 @@ export function WorkbenchClient({
                 setSelectedNodeId(nodeId);
                 setActiveBundle(bundle);
               }}
+              onSelectStepIndex={handleChangeStepIndex}
               onSubTreePathChange={(nextPath, bundle) => {
                 setSubTreePath(nextPath);
                 setActiveBundle(bundle);
@@ -1366,7 +1367,7 @@ export function WorkbenchClient({
               onSwitchToDemo={!isDemo ? handleSwitchToDemo : undefined}
             />
 
-            {journey || trace ? (
+            {journey ? (
               <NodeInspector
                 rootBundle={journey}
                 activeBundle={activeBundle ?? journey}

@@ -394,12 +394,22 @@ describe('Run search & trace API routes', () => {
     expect(engRes.status).toBe(200);
     const engBody = await engRes.json();
     expect(engBody.trace.redactedForRole).toBe('iam_engineer');
-    expect(engBody.trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+    expect(engBody.trace.queriedDebugSources).toEqual(['am-everything']);
     expect(JSON.stringify(engBody)).toContain('RAW_PAYLOAD_SECRET');
-    expect(JSON.stringify(engBody)).toContain('RAW_IDM_SECRET');
     expect(JSON.stringify(engBody)).toContain('Script.java:55');
 
-    // Also support ?debugSources=idm-everything, ?debugSources=none, and reject invalid sources with 400
+    // Also support ?debugSources=am-everything,idm-everything, ?debugSources=idm-everything, ?debugSources=none, and reject invalid sources with 400
+    const combinedRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z&debugSources=am-everything,idm-everything`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(combinedRes.status).toBe(200);
+    const combinedBody = await combinedRes.json();
+    expect(combinedBody.trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+    expect(JSON.stringify(combinedBody)).toContain('RAW_IDM_SECRET');
+
     const idmOnlyRes = await runTraceGet(
       new Request(
         `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z&debugSources=idm-everything`,

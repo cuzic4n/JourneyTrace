@@ -130,6 +130,7 @@ async function exchangeServiceAccountToken(
   }
 
   const formBody = new URLSearchParams({
+    client_id: 'service-account',
     grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
     assertion,
     scope: 'fr:am:* fr:idm:*',

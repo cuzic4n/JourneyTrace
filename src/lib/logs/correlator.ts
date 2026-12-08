@@ -303,6 +303,21 @@ function deriveRunStatus(sortedEvents: NormalizedAuthEvent[]): JourneyRunStatus 
   if (sortedEvents.some((ev) => ev.nodeId === AIC_SUCCESS_NODE_ID)) {
     return 'success';
   }
+
+  const nonTreeCompleted = sortedEvents.filter((ev) => ev.eventName === 'AM-LOGIN-COMPLETED');
+  if (nonTreeCompleted.length > 0) {
+    const lastLoginCompleted = nonTreeCompleted[nonTreeCompleted.length - 1];
+    if (lastLoginCompleted.result && SUCCESS_RESULTS.has(lastLoginCompleted.result)) {
+      return 'success';
+    }
+    if (
+      (lastLoginCompleted.result && FAILURE_RESULTS.has(lastLoginCompleted.result)) ||
+      lastLoginCompleted.isFailure
+    ) {
+      return 'failure';
+    }
+  }
+
   return 'abandoned';
 }
 

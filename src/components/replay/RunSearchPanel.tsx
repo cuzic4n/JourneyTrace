@@ -72,6 +72,10 @@ function formatRunTimestamp(isoString: string): string {
   });
 }
 
+function isNonJourneyRun(run: JourneyRunSummary): boolean {
+  return !run.treeName || run.treeName === 'Unknown';
+}
+
 function RunStatusBadge({ status }: { status: JourneyRunSummary['status'] }) {
   if (status === 'success') {
     return (
@@ -122,6 +126,12 @@ export function RunSearchPanel({
   const [endLocal, setEndLocal] = useState('');
   const [treeFilter, setTreeFilter] = useState('');
   const [validationError, setValidationError] = useState<string | null>(null);
+  const [showSystemRuns, setShowSystemRuns] = useState(false);
+
+  const journeyRuns = runs.filter((r) => !isNonJourneyRun(r));
+  const systemRuns = runs.filter(isNonJourneyRun);
+  const hasMixedRuns = journeyRuns.length > 0 && systemRuns.length > 0;
+  const visibleRuns = showSystemRuns || journeyRuns.length === 0 ? runs : journeyRuns;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -435,15 +445,29 @@ export function RunSearchPanel({
           </div>
         ) : (
           <div className="space-y-2">
-            <div className="flex items-center justify-between px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+            <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
               <span>
-                {runs.length} run{runs.length === 1 ? '' : 's'} found
+                {visibleRuns.length === runs.length
+                  ? `${runs.length} run${runs.length === 1 ? '' : 's'} found`
+                  : `${journeyRuns.length} journey${journeyRuns.length === 1 ? '' : 's'}`}
               </span>
-              <span>Newest first</span>
+              <div className="flex items-center gap-2">
+                {hasMixedRuns ? (
+                  <button
+                    type="button"
+                    onClick={() => setShowSystemRuns((prev) => !prev)}
+                    className="rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700"
+                    title="Toggle system / non-journey Application authentications"
+                  >
+                    {showSystemRuns ? 'Journeys only' : `+${systemRuns.length} system`}
+                  </button>
+                ) : null}
+                <span>Newest first</span>
+              </div>
             </div>
 
             <ul className="space-y-2">
-              {runs.map((run) => {
+              {visibleRuns.map((run) => {
                 const isSelected = run.trackingId === selectedTrackingId;
                 return (
                   <li key={run.trackingId}>
@@ -486,7 +510,10 @@ export function RunSearchPanel({
                         </div>
                       </button>
 
-                      {run.principal && onInspectUser ? (
+                      {run.principal &&
+                      !isNonJourneyRun(run) &&
+                      !run.principal.endsWith('-resource-server') &&
+                      onInspectUser ? (
                         <div className="border-t border-slate-200/80 px-3 py-1.5 dark:border-slate-800/80">
                           <button
                             type="button"

@@ -904,9 +904,7 @@ export function TenantSettingsClient({
                 extra selected)
               </summary>
               <div className="mt-3 space-y-4">
-                {(form.logSources.length !== 2 ||
-                  !form.logSources.includes('am-everything') ||
-                  !form.logSources.includes('idm-everything')) ? (
+                {(form.logSources.length !== 1 || !form.logSources.includes('am-everything')) ? (
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -918,7 +916,7 @@ export function TenantSettingsClient({
                       }
                       className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
                     >
-                      Reset to defaults (am-everything + idm-everything)
+                      Reset to default (am-everything)
                     </button>
                   </div>
                 ) : null}
@@ -1098,9 +1096,7 @@ export function TenantSettingsClient({
                 extra selected)
               </summary>
               <div className="mt-3 space-y-4">
-                {(form.logSources.length !== 2 ||
-                  !form.logSources.includes('am-everything') ||
-                  !form.logSources.includes('idm-everything')) ? (
+                {(form.logSources.length !== 1 || !form.logSources.includes('am-everything')) ? (
                   <div className="flex justify-end">
                     <button
                       type="button"
@@ -1112,7 +1108,7 @@ export function TenantSettingsClient({
                       }
                       className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
                     >
-                      Reset to defaults (am-everything + idm-everything)
+                      Reset to default (am-everything)
                     </button>
                   </div>
                 ) : null}

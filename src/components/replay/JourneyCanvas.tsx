@@ -21,15 +21,18 @@ import {
 import {
   AlertCircle,
   ChevronRight,
+  Clock,
   FlaskConical,
   GitBranch,
   Layers,
   Loader2,
+  Lock,
   Play,
   RefreshCw,
   RotateCcw,
   Settings,
   Sparkles,
+  Terminal,
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
@@ -44,6 +47,7 @@ import {
   computeReadableNodePositions,
 } from '@/lib/graph/layout';
 import type { JourneyTrace } from '@/lib/logs/provider';
+import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 import { InnerTreeNavigationContext, JourneyNodeCard } from './JourneyNodeCard';
 
 interface JourneyCanvasProps {
@@ -64,6 +68,7 @@ interface JourneyCanvasProps {
   journeyError: string | null;
   syncingTree: boolean;
   onSelectNode: (nodeId: string, activeBundle: JourneyBundle) => void;
+  onSelectStepIndex?: (stepIndex: number) => void;
   onActiveBundleChange?: (activeBundle: JourneyBundle) => void;
   onSubTreePathChange?: (nextPath: string[], activeBundle: JourneyBundle) => void;
   onSyncTree?: (treeName: string) => void;
@@ -198,6 +203,336 @@ function miniMapNodeColor(node: JourneyFlowNode): string {
   }
 }
 
+function formatFallbackDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '0ms';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function getFallbackLogLevelBadge(level: string): string {
+  const upper = level.toUpperCase();
+  if (upper === 'ERROR' || upper === 'FATAL' || upper === 'SEVERE') {
+    return 'bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200';
+  }
+  if (upper === 'WARN' || upper === 'WARNING') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200';
+  }
+  return 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+}
+
+function getFallbackLogSourceBadge(logSource: DebugLogSource | undefined): string {
+  if (!logSource) {
+    return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
+  }
+  const cat = getLogSourceCategory(logSource);
+  if (cat === 'idm') {
+    return 'bg-teal-100 text-teal-800 dark:bg-teal-900/70 dark:text-teal-200';
+  }
+  if (cat === 'platform') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200';
+  }
+  if (cat === 'ws') {
+    return 'bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-200';
+  }
+  return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
+}
+
+function TransactionTraceFallbackView({
+  trace,
+  activeStepIndex,
+  userRole,
+  journeyError,
+  onRetryJourney,
+  onSelectStepIndex,
+}: {
+  trace: JourneyTrace;
+  activeStepIndex: number | null;
+  userRole: UserRole;
+  journeyError: string | null;
+  onRetryJourney?: () => void;
+  onSelectStepIndex?: (stepIndex: number) => void;
+}) {
+  const [sourceFilter, setSourceFilter] = useState<'all' | DebugLogSource>('all');
+
+  const { totalLogs, sourceEntries } = useMemo(() => {
+    const counts = new Map<DebugLogSource, number>();
+    let total = 0;
+    for (const step of trace.steps) {
+      for (const log of step.debugLogs) {
+        total += 1;
+        if (log.logSource) {
+          counts.set(log.logSource, (counts.get(log.logSource) ?? 0) + 1);
+        }
+      }
+    }
+    return {
+      totalLogs: total,
+      sourceEntries: Array.from(counts.entries()),
+    };
+  }, [trace.steps]);
+
+  const effectiveSourceFilter =
+    sourceFilter !== 'all' && sourceEntries.some(([src]) => src === sourceFilter)
+      ? sourceFilter
+      : 'all';
+
+  const queriedSourcesLabel =
+    trace.queriedDebugSources && trace.queriedDebugSources.length > 0
+      ? trace.queriedDebugSources.join(', ')
+      : 'steps only';
+
+  const canViewSensitive = userRole === 'iam_engineer';
+
+  return (
+    <section
+      aria-label={`Transaction logs for ${trace.run.trackingId}`}
+      className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
+    >
+      {/* Top status banner */}
+      {journeyError ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-rose-200 bg-rose-50/80 px-4 py-2.5 text-xs text-rose-900 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200">
+          <div className="flex min-w-0 items-center gap-2">
+            <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+            <span className="truncate">
+              <strong>Journey graph unavailable:</strong> {journeyError}
+            </span>
+          </div>
+          {onRetryJourney ? (
+            <button
+              type="button"
+              onClick={onRetryJourney}
+              className="inline-flex min-h-7 items-center gap-1 rounded-md border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600 dark:border-rose-800 dark:bg-rose-950 dark:text-rose-200 dark:hover:bg-rose-900/60"
+            >
+              <RefreshCw className="h-3 w-3" aria-hidden="true" />
+              <span>Retry Tree</span>
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-blue-200/80 bg-blue-50/70 px-4 py-2 text-xs text-blue-900 dark:border-blue-900/60 dark:bg-blue-950/35 dark:text-blue-200">
+          <div className="flex items-center gap-2">
+            <Terminal className="h-4 w-4 shrink-0 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            <span>
+              <strong>Non-Journey Authentication Event</strong> — no PingOne AIC tree applies. Showing
+              transaction steps &amp; correlated log entries below.
+            </span>
+          </div>
+          <span className="font-mono text-[11px] text-blue-700 dark:text-blue-300">
+            Sources: {queriedSourcesLabel}
+          </span>
+        </div>
+      )}
+
+      {/* Transaction summary + source filter bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/80 px-4 py-3 dark:border-slate-800 dark:bg-slate-950/60">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {trace.run.treeName && trace.run.treeName !== 'Unknown'
+                ? trace.run.treeName
+                : 'Application / Direct Auth'}
+            </h3>
+            <span className="rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200">
+              {trace.run.principal || 'Anonymous / pre-auth'}
+            </span>
+            <span className="inline-flex items-center gap-1 rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              <Clock className="h-3 w-3" aria-hidden="true" />
+              <span>{formatFallbackDurationMs(trace.run.durationMs)}</span>
+            </span>
+            <span className="rounded-md bg-slate-200/80 px-2 py-0.5 font-mono text-[11px] uppercase text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {trace.run.status}
+            </span>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+            <span className="font-mono">trackingId: {trace.run.trackingId}</span>
+            {trace.run.transactionIds.slice(0, 3).map((txId) => (
+              <span
+                key={txId}
+                className="rounded border border-slate-200 bg-white px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300"
+              >
+                tx: {txId}
+              </span>
+            ))}
+            {trace.run.transactionIds.length > 3 ? (
+              <span className="font-mono text-[10px] text-slate-400">
+                +{trace.run.transactionIds.length - 3} more tx
+              </span>
+            ) : null}
+          </div>
+        </div>
+
+        {sourceEntries.length > 0 ? (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setSourceFilter('all')}
+              className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                effectiveSourceFilter === 'all'
+                  ? 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                  : 'border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+              }`}
+            >
+              All ({totalLogs})
+            </button>
+            {sourceEntries.map(([src, count]) => (
+              <button
+                key={src}
+                type="button"
+                onClick={() => setSourceFilter(src)}
+                className={`rounded-md px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                  effectiveSourceFilter === src
+                    ? 'bg-blue-600 text-white'
+                    : `${getFallbackLogSourceBadge(src)} opacity-85 hover:opacity-100`
+                }`}
+              >
+                {src} ({count})
+              </button>
+            ))}
+          </div>
+        ) : null}
+      </div>
+
+      {/* Chronological steps & correlated log entries */}
+      <div className="max-h-[680px] space-y-3 overflow-y-auto bg-slate-50/50 p-4 dark:bg-slate-950/50">
+        {trace.steps.length === 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-white p-6 text-center text-xs text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+            No authentication steps were recorded for this transaction.
+          </div>
+        ) : (
+          trace.steps.map((step, idx) => {
+            const isSelectedStep = activeStepIndex === idx;
+            const visibleLogs =
+              effectiveSourceFilter === 'all'
+                ? step.debugLogs
+                : step.debugLogs.filter((l) => l.logSource === effectiveSourceFilter);
+
+            return (
+              <div
+                key={`${step.index}-${step.nodeId}-${step.transactionId}`}
+                className={`rounded-xl border transition-colors ${
+                  isSelectedStep
+                    ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/20 dark:border-blue-500 dark:bg-blue-950/30'
+                    : step.isFailure
+                      ? 'border-rose-200 bg-rose-50/35 dark:border-rose-900/70 dark:bg-rose-950/25'
+                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => onSelectStepIndex?.(idx)}
+                  className="flex w-full flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                >
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span
+                      className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-bold ${
+                        isSelectedStep
+                          ? 'bg-blue-600 text-white'
+                          : step.isFailure
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                      }`}
+                    >
+                      #{step.index}
+                    </span>
+                    <span className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {step.displayName}
+                    </span>
+                    <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
+                      {step.nodeType}
+                    </span>
+                    {step.nodeOutcome ? (
+                      <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        outcome: {step.nodeOutcome}
+                      </span>
+                    ) : null}
+                    <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      +{Math.round(step.durationFromPrevMs)}ms
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                    {step.transactionId ? <span>tx: {step.transactionId}</span> : null}
+                    <span>{step.timestamp}</span>
+                  </div>
+                </button>
+
+                {visibleLogs.length > 0 ? (
+                  <div className="space-y-2 border-t border-slate-200/80 px-3.5 py-2.5 dark:border-slate-800">
+                    {visibleLogs.map((log, logIdx) => (
+                      <div
+                        key={`${step.index}-${log.transactionId}-${log.timestamp}-${logIdx}`}
+                        className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase ${getFallbackLogLevelBadge(log.level)}`}
+                            >
+                              {log.level}
+                            </span>
+                            {log.logSource ? (
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getFallbackLogSourceBadge(log.logSource)}`}
+                              >
+                                {log.logSource}
+                              </span>
+                            ) : null}
+                            {log.source ? (
+                              <span className="font-mono text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                                {log.source}
+                              </span>
+                            ) : null}
+                          </div>
+                          <span className="font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                            {log.timestamp}
+                          </span>
+                        </div>
+
+                        <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
+                          {log.message}
+                        </pre>
+
+                        {canViewSensitive && log.rawPayload !== undefined ? (
+                          <details className="mt-2">
+                            <summary className="cursor-pointer text-[11px] font-medium text-blue-700 hover:underline dark:text-blue-300">
+                              Raw {log.logSource ?? 'debug'} JSON Payload
+                            </summary>
+                            <pre className="mt-1.5 max-h-60 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100 dark:border-slate-800">
+                              {JSON.stringify(log.rawPayload, null, 2)}
+                            </pre>
+                          </details>
+                        ) : !canViewSensitive ? (
+                          <div className="mt-1.5 flex items-center gap-1 text-[10px] text-slate-500 dark:text-slate-400">
+                            <Lock className="h-3 w-3" aria-hidden="true" />
+                            <span>Raw debug JSON &amp; stack trace redacted for {userRole}</span>
+                          </div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        )}
+
+        {totalLogs === 0 && trace.steps.length > 0 ? (
+          <div className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-3 text-xs text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400">
+            No extra correlated debug log entries matched across{' '}
+            <code className="font-mono">{queriedSourcesLabel}</code> for transaction IDs{' '}
+            <code className="font-mono">
+              {trace.run.transactionIds.join(', ') || '(none recorded)'}
+            </code>
+            . You can enable additional sources like <code className="font-mono">idm-everything</code>{' '}
+            or <code className="font-mono">am-access</code> in the <strong>Log Sources</strong>{' '}
+            dropdown above and click <strong>Search Runs</strong> / select the run again.
+          </div>
+        ) : null}
+      </div>
+    </section>
+  );
+}
+
 export function JourneyCanvas({
   journey,
   trace,
@@ -216,6 +551,7 @@ export function JourneyCanvas({
   journeyError,
   syncingTree,
   onSelectNode,
+  onSelectStepIndex,
   onActiveBundleChange,
   onSubTreePathChange,
   onSyncTree,
@@ -363,6 +699,19 @@ export function JourneyCanvas({
           </span>
         </div>
       </div>
+    );
+  }
+
+  if (!currentBundle && trace) {
+    return (
+      <TransactionTraceFallbackView
+        trace={trace}
+        activeStepIndex={activeStepIndex}
+        userRole={userRole}
+        journeyError={journeyError}
+        onRetryJourney={onRetryJourney}
+        onSelectStepIndex={onSelectStepIndex}
+      />
     );
   }
 

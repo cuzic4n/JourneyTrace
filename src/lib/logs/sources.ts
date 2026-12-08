@@ -30,10 +30,7 @@ export const ALLOWED_DEBUG_LOG_SOURCES = [
 
 export type DebugLogSource = (typeof ALLOWED_DEBUG_LOG_SOURCES)[number];
 
-export const DEFAULT_DEBUG_LOG_SOURCES: readonly DebugLogSource[] = [
-  'am-everything',
-  'idm-everything',
-];
+export const DEFAULT_DEBUG_LOG_SOURCES: readonly DebugLogSource[] = ['am-everything'];
 
 export type DebugLogSourceCategory = 'am' | 'idm' | 'platform' | 'ws';
 
@@ -65,10 +62,10 @@ export const DEBUG_LOG_SOURCE_OPTIONS: readonly DebugLogSourceOption[] = [
   },
   {
     id: 'idm-everything',
-    label: 'IDM Everything (Default)',
+    label: 'IDM Everything',
     shortLabel: 'idm-everything',
     description:
-      'Recommended default for IDM: aggregates IDM managed-object lookup, patch, create, recon, and sync errors from IDM journey nodes.',
+      'Optional: aggregates IDM managed-object lookup, patch, create, recon, and sync errors from IDM journey nodes.',
     tier: 'primary',
     category: 'idm',
   },
@@ -261,7 +258,7 @@ export const debugLogSourcesSchema = z
 
 /**
  * Resolves configured tenant debug log sources, defaulting null/undefined to
- * `['am-everything', 'idm-everything']` while preserving an explicit empty array `[]`.
+ * `['am-everything']` while preserving an explicit empty array `[]`.
  */
 export function resolveTenantLogSources(raw: unknown): DebugLogSource[] {
   if (raw == null) {

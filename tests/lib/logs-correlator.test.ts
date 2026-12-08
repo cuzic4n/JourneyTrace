@@ -3,6 +3,7 @@ import {
   reconstructRunTrace,
   redactTraceForRole,
   summarizeRunsFromAuthEvents,
+  type RawAicLogEvent,
 } from '@/lib/logs/correlator';
 
 describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
@@ -604,5 +605,43 @@ describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
     expect(JSON.stringify(tier2Trace)).not.toContain('IDM_INTERNAL_SECRET_777');
     expect(JSON.stringify(tier2Trace)).not.toContain('ManagedObjectSet.java:412');
     expect(JSON.stringify(tier2Trace)).not.toContain('org.forgerock.openidm');
+  });
+
+  it('derives success/failure status for non-tree AM-LOGIN-COMPLETED module/Application runs', () => {
+    const authEvents: RawAicLogEvent[] = [
+      {
+        timestamp: '2026-12-08T09:02:16.000Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'evt-app-1',
+          eventName: 'AM-LOGIN-COMPLETED',
+          result: 'SUCCESSFUL',
+          transactionId: 'tx-app-1',
+          trackingIds: ['trk-app-1'],
+          principal: ['openidm-resource-server'],
+          entries: [{ moduleId: 'Application' }],
+        },
+      },
+      {
+        timestamp: '2026-12-08T09:02:18.000Z',
+        source: 'am-authentication',
+        payload: {
+          _id: 'evt-app-2',
+          eventName: 'AM-LOGIN-COMPLETED',
+          result: 'FAILED',
+          transactionId: 'tx-app-2',
+          trackingIds: ['trk-app-2'],
+          principal: ['autoid-resource-server'],
+          entries: [{ moduleId: 'Application' }],
+        },
+      },
+    ];
+
+    const runs = summarizeRunsFromAuthEvents(authEvents);
+    expect(runs).toHaveLength(2);
+    const byTracking = new Map(runs.map((r) => [r.trackingId, r]));
+    expect(byTracking.get('trk-app-1')?.status).toBe('success');
+    expect(byTracking.get('trk-app-1')?.treeName).toBe('Unknown');
+    expect(byTracking.get('trk-app-2')?.status).toBe('failure');
   });
 });

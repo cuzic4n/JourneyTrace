@@ -172,24 +172,25 @@ describe('Synthetic Demo Fixture Mode (FixtureLogProvider & demo-sandbox routes)
       role: 'iam_engineer',
     });
     expect(engTrace.redactedForRole).toBe('iam_engineer');
+    expect(engTrace.queriedDebugSources).toEqual(['am-everything']);
     const failingStep = engTrace.steps.find((s) => s.nodeId === 'node-script-device-risk');
     expect(failingStep).toBeDefined();
     expect(failingStep!.isFailure).toBe(true);
     expect(failingStep!.debugLogs.length).toBeGreaterThan(0);
     expect(failingStep!.debugLogs.some((l) => l.rawPayload !== undefined)).toBe(true);
-    expect(failingStep!.debugLogs.map((l) => l.logSource)).toEqual(
-      expect.arrayContaining(['am-everything', 'idm-everything']),
-    );
+    expect(failingStep!.debugLogs.every((l) => l.logSource === 'am-everything')).toBe(true);
     expect(JSON.stringify(failingStep!.debugLogs)).toContain('StandardScriptEngine.java');
 
-    const amOnlyDemoTrace = await provider.getRunTrace({
+    const withIdmDemoTrace = await provider.getRunTrace({
       trackingId: 'trk-demo-script-fail-001',
       role: 'iam_engineer',
-      debugSources: ['am-everything'],
+      debugSources: ['am-everything', 'idm-everything'],
     });
-    const amOnlyStep = amOnlyDemoTrace.steps.find((s) => s.nodeId === 'node-script-device-risk');
-    expect(amOnlyDemoTrace.queriedDebugSources).toEqual(['am-everything']);
-    expect(amOnlyStep!.debugLogs.every((l) => l.logSource === 'am-everything')).toBe(true);
+    const withIdmStep = withIdmDemoTrace.steps.find((s) => s.nodeId === 'node-script-device-risk');
+    expect(withIdmDemoTrace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+    expect(withIdmStep!.debugLogs.map((l) => l.logSource)).toEqual(
+      expect.arrayContaining(['am-everything', 'idm-everything']),
+    );
 
     // Verify all 3 runs' nodeIds, nodeTypes, and outcomes align with ComplexLoginJourney or MFA_Chooser_SubTree
     for (const trackingId of [

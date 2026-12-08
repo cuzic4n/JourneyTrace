@@ -194,6 +194,7 @@ describe('getServiceAccountAccessToken (RFC 7523 JWT bearer)', () => {
 
     const fetchMock = vi.fn().mockImplementation(async (_url: string, init?: RequestInit) => {
       const bodyParams = new URLSearchParams(String(init?.body ?? ''));
+      expect(bodyParams.get('client_id')).toBe('service-account');
       expect(bodyParams.get('grant_type')).toBe('urn:ietf:params:oauth:grant-type:jwt-bearer');
       expect(bodyParams.get('scope')).toBe('fr:am:* fr:idm:*');
 

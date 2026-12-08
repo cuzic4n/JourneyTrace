@@ -432,7 +432,7 @@ describe('tenants API routes', () => {
     expect(badRes.status).toBe(400);
   });
 
-  it('defaults logSources to [am-everything, idm-everything], persists custom logSources including [], and rejects invalid sources with 400', async () => {
+  it('defaults logSources to [am-everything], persists custom logSources including [], and rejects invalid sources with 400', async () => {
     await createUserAndLogin('iam_engineer', 'admin@example.com');
 
     // Default when omitted
@@ -441,7 +441,7 @@ describe('tenants API routes', () => {
     );
     expect(defaultCreateRes.status).toBe(201);
     const { tenant: defaultTenant } = await defaultCreateRes.json();
-    expect(defaultTenant.logSources).toEqual(['am-everything', 'idm-everything']);
+    expect(defaultTenant.logSources).toEqual(['am-everything']);
 
     // Custom subset + all-21 catalog sources via PATCH
     const patchRes = await tenantPatch(

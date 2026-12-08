@@ -302,7 +302,10 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       return new Response('Not found', { status: 404 });
     }) as typeof fetch;
 
-    const provider = new AicLogProvider(tenant);
+    const provider = new AicLogProvider({
+      ...tenant,
+      logSources: ['am-everything', 'idm-everything'],
+    });
     const tier2Trace = await provider.getRunTrace({
       trackingId: 'trk-pass2',
       role: 'tier2_support',
@@ -311,6 +314,15 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     });
 
     expect(tier2Trace.queriedDebugSources).toEqual(['am-everything', 'idm-everything']);
+
+    const defaultProvider = new AicLogProvider(tenant);
+    const defaultTrace = await defaultProvider.getRunTrace({
+      trackingId: 'trk-pass2',
+      role: 'tier2_support',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+    });
+    expect(defaultTrace.queriedDebugSources).toEqual(['am-everything']);
     expect(seenFilters[0]).toEqual({
       source: 'am-authentication',
       filter: '/payload/trackingIds eq "trk-pass2"',
