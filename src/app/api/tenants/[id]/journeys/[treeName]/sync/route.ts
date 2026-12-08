@@ -4,7 +4,10 @@ import { fetchAndCacheJourney } from '@/lib/aic/journeys';
 import { recordAuditLog } from '@/lib/audit';
 import { HttpRequestError, requireRole } from '@/lib/auth/rbac';
 import { assertNotDemoTenant } from '@/lib/fixtures/fixture-provider';
-import { getTenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  getTenantWithSecrets,
+} from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +31,7 @@ export async function POST(_request: Request, context: RouteContext) {
     if (!tenant) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
     }
+    assertTenantActiveForLiveCall(tenant);
 
     const journey = await fetchAndCacheJourney(tenant, treeName, { force: true });
 

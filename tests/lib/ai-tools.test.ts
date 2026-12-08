@@ -239,6 +239,35 @@ describe('AI Debugger tools RBAC and read-only inspection', () => {
     expect(failedSearch.error).not.toContain('secret-internal.aic.local');
     expect(failedSearch.error).not.toContain('token=xyz');
   });
+
+  it('invokes onAuditLookup when querying secondary users via get_user_mfa_devices and list_other_runs_for_user', async () => {
+    const onAuditLookup = vi.fn().mockResolvedValue(undefined);
+    const lookupUserSnapshot = vi.fn().mockResolvedValue(null);
+    const baseCtx = buildUnredactedDemoContext(TIER2_USER);
+    const tools = createDebuggerTools({
+      ...baseCtx,
+      lookupUserSnapshot,
+      onAuditLookup,
+    });
+
+    // Returning in-memory ctx.snapshot for the trace principal should not emit redundant lookup audit
+    await tools.get_user_mfa_devices.execute!({}, TOOL_EXEC_OPTS);
+    expect(onAuditLookup).not.toHaveBeenCalled();
+
+    // Querying a secondary user emits ai.tool.user_snapshot
+    await tools.get_user_mfa_devices.execute!({ userId: 'bob@example.com' }, TOOL_EXEC_OPTS);
+    expect(onAuditLookup).toHaveBeenCalledWith({
+      action: 'ai.tool.user_snapshot',
+      targetIdentifier: 'bob@example.com',
+    });
+
+    // Querying another user's runs emits ai.tool.runs_search
+    await tools.list_other_runs_for_user.execute!({ userQuery: 'bob' }, TOOL_EXEC_OPTS);
+    expect(onAuditLookup).toHaveBeenCalledWith({
+      action: 'ai.tool.runs_search',
+      targetIdentifier: 'bob',
+    });
+  });
 });
 
 describe('AI Debugger system prompt', () => {

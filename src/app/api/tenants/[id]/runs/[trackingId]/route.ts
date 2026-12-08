@@ -7,7 +7,10 @@ import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
 import type { LogProvider } from '@/lib/logs/provider';
-import { getTenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  getTenantWithSecrets,
+} from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -40,6 +43,7 @@ export async function GET(request: Request, context: RouteContext) {
       if (!tenant) {
         throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
       }
+      assertTenantActiveForLiveCall(tenant);
       provider = new AicLogProvider(tenant);
       auditTenantId = tenant.id;
     }

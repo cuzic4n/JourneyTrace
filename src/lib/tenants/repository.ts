@@ -299,3 +299,17 @@ export async function deleteTenant(id: string, db?: Database): Promise<boolean> 
     .returning({ id: tenants.id });
   return deleted.length > 0;
 }
+
+/**
+ * Ensures a tenant is active (`isActive === true`) before running any live outbound
+ * PingOne AIC request, throwing `HttpRequestError(409, ..., 'TENANT_PAUSED')` when paused.
+ */
+export function assertTenantActiveForLiveCall(tenant: Pick<SafeTenant, 'isActive'>): void {
+  if (!tenant.isActive) {
+    throw new HttpRequestError(
+      409,
+      'Tenant is paused. Enable "Tenant Active" in Settings to run live AIC queries.',
+      'TENANT_PAUSED',
+    );
+  }
+}

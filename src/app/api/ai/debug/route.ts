@@ -35,7 +35,11 @@ import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
 import type { LogProvider } from '@/lib/logs/provider';
-import { getTenantWithSecrets, type TenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  getTenantWithSecrets,
+  type TenantWithSecrets,
+} from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -114,8 +118,6 @@ export async function POST(request: Request) {
       endTime: parsed.endTime || undefined,
     });
 
-    const model = resolveAiModel();
-
     let logProvider: LogProvider;
     let tenant: TenantWithSecrets | null = null;
     let tenantName: string;
@@ -132,10 +134,13 @@ export async function POST(request: Request) {
       if (!tenant) {
         throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
       }
+      assertTenantActiveForLiveCall(tenant);
       tenantName = tenant.name;
       auditTenantId = tenant.id;
       logProvider = new AicLogProvider(tenant);
     }
+
+    const model = resolveAiModel();
 
     const rawTrace = await logProvider.getRunTrace({
       trackingId,
@@ -215,6 +220,16 @@ export async function POST(request: Request) {
       snapshot,
       logProvider,
       lookupUserSnapshot,
+      onAuditLookup: async ({ action, targetIdentifier }) => {
+        await recordAuditLog({
+          actor,
+          tenantId: auditTenantId,
+          action,
+          targetIdentifier,
+          trackingId,
+          treeName,
+        });
+      },
     });
 
     const toolSet = tools as ToolSet;

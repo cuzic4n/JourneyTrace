@@ -338,4 +338,87 @@ describe('Run search & trace API routes', () => {
     expect(JSON.stringify(engBody)).toContain('RAW_PAYLOAD_SECRET');
     expect(JSON.stringify(engBody)).toContain('Script.java:55');
   });
+
+  it('blocks live run search and trace endpoints with 409 TENANT_PAUSED when tenant isActive=false', async () => {
+    await loginAs('tier2_support', 'tier2@example.com');
+    fakeDbBundle.state.tenants[0].is_active = false;
+
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const searchRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'alice' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(searchRes.status).toBe(409);
+    expect(await searchRes.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+
+    const traceRes = await runTraceGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123`),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(traceRes.status).toBe(409);
+    expect(await traceRes.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('hashes mistyped email or whitespace queries in trackingId searches instead of storing plaintext trackingId', async () => {
+    await loginAs('tier2_support', 'tier2@example.com');
+    globalThis.fetch = vi.fn().mockImplementation(async () =>
+      new Response(JSON.stringify({ result: [] }), { status: 200 }),
+    ) as typeof fetch;
+
+    const emailRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'alice@example.com', queryType: 'trackingId' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(emailRes.status).toBe(200);
+
+    const spaceRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'Alice Smith', queryType: 'trackingId' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(spaceRes.status).toBe(200);
+
+    const validRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'trk-valid-001', queryType: 'trackingId' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(validRes.status).toBe(200);
+
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(3);
+    expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
+      action: 'runs.search',
+      tracking_id: null,
+      target_hash: hashTarget('alice@example.com'),
+    });
+    expect(fakeDbBundle.state.auditLogs[1]).toMatchObject({
+      action: 'runs.search',
+      tracking_id: null,
+      target_hash: hashTarget('Alice Smith'),
+    });
+    expect(fakeDbBundle.state.auditLogs[2]).toMatchObject({
+      action: 'runs.search',
+      tracking_id: 'trk-valid-001',
+      target_hash: null,
+    });
+    expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('alice');
+  });
 });

@@ -7,7 +7,11 @@ import {
 } from '@/lib/aic/journeys';
 import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
 import { DEMO_TENANT_ID, getDemoJourney } from '@/lib/fixtures/fixture-provider';
-import { getTenantSafe, getTenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  getTenantSafe,
+  getTenantWithSecrets,
+} from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -47,10 +51,13 @@ export async function GET(_request: Request, context: RouteContext) {
       return NextResponse.json({ journey: cached, source: 'cache' }, { status: 200 });
     }
 
+    assertTenantActiveForLiveCall(safeTenant);
+
     const tenant = await getTenantWithSecrets(id);
     if (!tenant) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
     }
+    assertTenantActiveForLiveCall(tenant);
 
     const liveBundle = await fetchAndCacheJourney(tenant, treeName);
     const journey = redactJourneyForRole(liveBundle, actor.role);

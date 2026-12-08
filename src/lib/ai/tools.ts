@@ -11,6 +11,11 @@ import { MAX_LOG_WINDOW_MS } from '@/lib/logs/chunker';
 import { redactTraceForRole } from '@/lib/logs/correlator';
 import type { JourneyTrace, LogProvider } from '@/lib/logs/provider';
 
+export interface DebuggerToolAuditEntry {
+  action: 'ai.tool.user_snapshot' | 'ai.tool.runs_search';
+  targetIdentifier: string;
+}
+
 export interface DebuggerToolsContext {
   user: SessionUser;
   tenantId: string;
@@ -20,6 +25,7 @@ export interface DebuggerToolsContext {
   snapshot: UserSnapshot | null;
   logProvider: LogProvider;
   lookupUserSnapshot?: (userId: string) => Promise<UserSnapshot | null>;
+  onAuditLookup?: (entry: DebuggerToolAuditEntry) => Promise<void>;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -269,6 +275,10 @@ export function createDebuggerTools(ctx: DebuggerToolsContext) {
 
       try {
         const cleanUserId = assertSafePathSegment(targetIdentifier, 'User ID', 'INVALID_USER_ID');
+        await ctx.onAuditLookup?.({
+          action: 'ai.tool.user_snapshot',
+          targetIdentifier: cleanUserId,
+        });
         let resolvedSnapshot: UserSnapshot | null = null;
         if (ctx.lookupUserSnapshot) {
           resolvedSnapshot = await ctx.lookupUserSnapshot(cleanUserId);
@@ -332,6 +342,10 @@ export function createDebuggerTools(ctx: DebuggerToolsContext) {
       }
 
       try {
+        await ctx.onAuditLookup?.({
+          action: 'ai.tool.runs_search',
+          targetIdentifier: query,
+        });
         const window = resolveOtherRunsWindow(safeTrace);
         const runs = await ctx.logProvider.searchRuns({
           query,

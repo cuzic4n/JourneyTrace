@@ -7,7 +7,10 @@ import { DEMO_TENANT_ID, FixtureLogProvider } from '@/lib/fixtures/fixture-provi
 import { AicLogProvider } from '@/lib/logs/aic-provider';
 import { resolveTimeWindow } from '@/lib/logs/chunker';
 import type { LogProvider } from '@/lib/logs/provider';
-import { getTenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  getTenantWithSecrets,
+} from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +51,7 @@ export async function POST(request: Request, context: RouteContext) {
       if (!tenant) {
         throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
       }
+      assertTenantActiveForLiveCall(tenant);
       provider = new AicLogProvider(tenant);
       auditTenantId = tenant.id;
     }
@@ -61,11 +65,12 @@ export async function POST(request: Request, context: RouteContext) {
       limit: parsed.limit,
     });
 
+    const looksLikePiiOrFreeText = parsed.query.includes('@') || /\s/.test(parsed.query);
     await recordAuditLog({
       actor,
       tenantId: auditTenantId,
       action: 'runs.search',
-      ...(parsed.queryType === 'trackingId'
+      ...(parsed.queryType === 'trackingId' && !looksLikePiiOrFreeText
         ? { trackingId: parsed.query }
         : { targetIdentifier: parsed.query }),
       treeName: parsed.treeName || undefined,

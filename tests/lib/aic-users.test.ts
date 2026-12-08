@@ -321,4 +321,132 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
 
     expect(fetchSpy).not.toHaveBeenCalled();
   });
+
+  it('email-based getUserSnapshot falls back to profile.userName then profile.id for AM 2FA devices', async () => {
+    const tenant = await makeTenantWithKey();
+    const called2faPaths: string[] = [];
+
+    // Case 1: /users/<email> 404s, /users/<userName> succeeds (does not need profile.id)
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/alice%40example.com') {
+        return new Response('Not found', { status: 404 });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user' && parsed.searchParams.get('_queryFilter')) {
+        return new Response(
+          JSON.stringify({
+            result: [{ _id: 'uuid-999', userName: 'alice', mail: 'alice@example.com' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/uuid-999') {
+        return new Response(
+          JSON.stringify({
+            _id: 'uuid-999',
+            userName: 'alice',
+            mail: 'alice@example.com',
+            accountStatus: 'active',
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname.includes('/devices/2fa/')) {
+        called2faPaths.push(parsed.pathname);
+        if (parsed.pathname.includes('/users/alice%40example.com/devices/2fa/')) {
+          return new Response('Not found', { status: 404 });
+        }
+        if (parsed.pathname.endsWith('/users/alice/devices/2fa/webauthn')) {
+          return new Response(
+            JSON.stringify({
+              result: [{ uuid: 'wa-alice', deviceName: 'Touch ID', createdDate: 1700000000000 }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (parsed.pathname.includes('/users/alice/devices/2fa/')) {
+          return new Response(JSON.stringify({ result: [] }), { status: 200 });
+        }
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const snapByUserName = await getUserSnapshot(tenant, 'alice@example.com');
+    expect(snapByUserName.id).toBe('uuid-999');
+    expect(snapByUserName.userName).toBe('alice');
+    expect(snapByUserName.devices).toHaveLength(1);
+    expect(snapByUserName.devices[0]).toMatchObject({
+      id: 'wa-alice',
+      factor: 'webauthn',
+      deviceName: 'Touch ID',
+    });
+    expect(called2faPaths.some((p) => p.includes('/users/alice%40example.com/'))).toBe(true);
+    expect(called2faPaths.some((p) => p.includes('/users/alice/'))).toBe(true);
+    expect(called2faPaths.some((p) => p.includes('/users/uuid-999/'))).toBe(false);
+
+    // Case 2: /users/<email> 404s AND /users/<userName> 404s, falls back to /users/<profile.id>
+    const called2faPathsCase2: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/alice%40example.com') {
+        return new Response('Not found', { status: 404 });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user' && parsed.searchParams.get('_queryFilter')) {
+        return new Response(
+          JSON.stringify({
+            result: [{ _id: 'uuid-999', userName: 'alice', mail: 'alice@example.com' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/uuid-999') {
+        return new Response(
+          JSON.stringify({
+            _id: 'uuid-999',
+            userName: 'alice',
+            mail: 'alice@example.com',
+            accountStatus: 'active',
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname.includes('/devices/2fa/')) {
+        called2faPathsCase2.push(parsed.pathname);
+        if (parsed.pathname.endsWith('/users/uuid-999/devices/2fa/push')) {
+          return new Response(
+            JSON.stringify({
+              result: [{ uuid: 'push-uuid', deviceName: 'iPhone', createdDate: 1700000000000 }],
+            }),
+            { status: 200 },
+          );
+        }
+        if (parsed.pathname.includes('/users/uuid-999/devices/2fa/')) {
+          return new Response(JSON.stringify({ result: [] }), { status: 200 });
+        }
+        return new Response('Not found', { status: 404 });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const snapById = await getUserSnapshot(tenant, 'alice@example.com');
+    expect(snapById.devices).toHaveLength(1);
+    expect(snapById.devices[0]).toMatchObject({
+      id: 'push-uuid',
+      factor: 'push',
+      deviceName: 'iPhone',
+    });
+    expect(called2faPathsCase2.some((p) => p.includes('/users/alice%40example.com/'))).toBe(true);
+    expect(called2faPathsCase2.some((p) => p.includes('/users/alice/'))).toBe(true);
+    expect(called2faPathsCase2.some((p) => p.includes('/users/uuid-999/'))).toBe(true);
+  });
 });

@@ -689,20 +689,27 @@ const STACK_TRACE_INDICATORS = [
   /(?:javax\.script\.ScriptException|groovy\.lang\.|org\.forgerock\.|com\.sun\.identity\.|jdk\.nashorn\.|com\.oracle\.truffle\.)/,
 ];
 
+const EMBEDDED_JSON_PAYLOAD_RE =
+  /(\{\s*(?:["'{}\[]|[A-Za-z0-9_.$]+\s*[=:]|$)|\[\s*(?:\{|\[|"|'|\]|$|(?:true|false|null|-?\d+(?:\.\d+)?)\s*(?:,|\]|$)))[\s\S]*$/;
+
 function sanitizeDebugMessageForTier2(message: string): string {
   const normalized = message.replace(/\r\n/g, '\n');
   const trimmed = normalized.trim();
-  if (trimmed.startsWith('{') && trimmed.endsWith('}')) {
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
     return 'Structured debug event [Raw payload redacted for Tier-2 support]';
   }
 
-  const hasStackTrace = STACK_TRACE_INDICATORS.some((re) => re.test(normalized));
+  const withoutEmbeddedJson = normalized.replace(
+    EMBEDDED_JSON_PAYLOAD_RE,
+    '[redacted raw payload]',
+  );
+  const hasStackTrace = STACK_TRACE_INDICATORS.some((re) => re.test(withoutEmbeddedJson));
 
   if (!hasStackTrace) {
-    return normalized;
+    return withoutEmbeddedJson;
   }
 
-  const lines = normalized
+  const lines = withoutEmbeddedJson
     .split('\n')
     .map((line) => line.trim())
     .filter(Boolean);

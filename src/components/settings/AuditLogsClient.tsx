@@ -27,6 +27,8 @@ const KNOWN_ACTIONS = [
   'runs.trace',
   'user.snapshot',
   'ai.debug',
+  'ai.tool.user_snapshot',
+  'ai.tool.runs_search',
 ] as const;
 
 function formatTimestamp(iso: string): string {
@@ -55,7 +57,7 @@ function formatActionStyle(action: string): string {
   if (action.startsWith('tenant.') || action === 'journey.sync') {
     return 'border-indigo-200 bg-indigo-50 text-indigo-800 dark:border-indigo-900/70 dark:bg-indigo-950/60 dark:text-indigo-300';
   }
-  if (action === 'ai.debug') {
+  if (action === 'ai.debug' || action.startsWith('ai.tool.')) {
     return 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300';
   }
   return 'border-slate-300 bg-slate-100 text-slate-800 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200';

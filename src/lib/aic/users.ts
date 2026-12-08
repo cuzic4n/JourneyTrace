@@ -314,18 +314,30 @@ export async function getUserSnapshot(
 
   const profile = parseIdmUserSummary(idmRow, usernameAttribute, emailAttribute);
 
-  let factorResults = await Promise.all(
-    MFA_FACTORS.map((factor) => fetch2faFactorDevices(tenant, token, trimmedUserId, factor)),
-  );
+  const candidateLookupIds: string[] = [];
+  const seenCandidateIds = new Set<string>();
+  for (const rawCandidate of [trimmedUserId, profile.userName, profile.id]) {
+    const trimmedCandidate = rawCandidate.trim();
+    if (!trimmedCandidate) {
+      continue;
+    }
+    const safeCandidate = assertSafePathSegment(trimmedCandidate, 'User ID', 'INVALID_USER_ID');
+    if (!seenCandidateIds.has(safeCandidate)) {
+      seenCandidateIds.add(safeCandidate);
+      candidateLookupIds.push(safeCandidate);
+    }
+  }
 
-  // If AM expects userName instead of IDM _id (or vice versa), fall back once when all 4 returned 404.
-  const allNotFound = factorResults.every((result) => result.notFound);
-  const fallbackLookupId =
-    trimmedUserId === profile.id ? profile.userName : profile.id || profile.userName;
-  if (allNotFound && fallbackLookupId && fallbackLookupId !== trimmedUserId) {
+  let factorResults: Array<{ notFound: boolean; devices: SafeMfaDevice[] }> = [];
+  for (const lookupId of candidateLookupIds) {
     factorResults = await Promise.all(
-      MFA_FACTORS.map((factor) => fetch2faFactorDevices(tenant, token, fallbackLookupId, factor)),
+      MFA_FACTORS.map((factor) => fetch2faFactorDevices(tenant, token, lookupId, factor)),
     );
+    // Stop once AM recognizes the candidate user path (even if 0 devices are enrolled);
+    // keep trying remaining IDM identifiers only when all 4 factor paths returned 404.
+    if (!factorResults.every((result) => result.notFound)) {
+      break;
+    }
   }
 
   const devices = factorResults.flatMap((result) => result.devices);

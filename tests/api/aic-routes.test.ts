@@ -462,4 +462,55 @@ describe('AIC journey & user snapshot API routes', () => {
     expect(requestedPaths.some((p) => p.endsWith('/trees/..') || p === '/am/json/realms/root/realms/alpha/realm-config/authentication/authenticationtrees')).toBe(false);
     expect(fakeDbBundle.state.journeyCache.some((row) => row.tree_name === '..')).toBe(false);
   });
+
+  it('blocks live AIC endpoints with 409 TENANT_PAUSED when tenant isActive=false while still serving cached journeys', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+    fakeDbBundle.state.tenants[0].is_active = false;
+    fakeDbBundle.state.journeyCache.push({
+      id: '33333333-3333-4333-8333-333333333333',
+      tenant_id: TENANT_ID,
+      realm: 'alpha',
+      tree_name: 'CachedTree',
+      rev: 'rev-1',
+      tree_json: { _id: 'CachedTree', nodes: {}, staticNodes: {} },
+      nodes_json: {},
+      scripts_json: {},
+      synced_at: new Date(),
+    });
+
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const cachedRes = await journeyGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/CachedTree`),
+      { params: Promise.resolve({ id: TENANT_ID, treeName: 'CachedTree' }) },
+    );
+    expect(cachedRes.status).toBe(200);
+    expect(await cachedRes.json()).toMatchObject({ source: 'cache' });
+
+    const missRes = await journeyGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/UncachedTree`),
+      { params: Promise.resolve({ id: TENANT_ID, treeName: 'UncachedTree' }) },
+    );
+    expect(missRes.status).toBe(409);
+    expect(await missRes.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+
+    const syncRes = await journeySyncPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/CachedTree/sync`, {
+        method: 'POST',
+      }),
+      { params: Promise.resolve({ id: TENANT_ID, treeName: 'CachedTree' }) },
+    );
+    expect(syncRes.status).toBe(409);
+    expect(await syncRes.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+
+    const snapRes = await userSnapshotGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/users/alice/snapshot`),
+      { params: Promise.resolve({ id: TENANT_ID, userId: 'alice' }) },
+    );
+    expect(snapRes.status).toBe(409);
+    expect(await snapRes.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
 });

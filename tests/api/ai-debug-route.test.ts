@@ -465,4 +465,124 @@ describe('POST /api/ai/debug', () => {
     expect(capturedSystemPrompt).toContain('Selected nodeId=node-script-device-risk');
     expect(capturedSystemPrompt).toContain('Scrubber step #3');
   });
+
+  it('rejects paused tenants (isActive=false) with 409 TENANT_PAUSED without calling fetch', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+    process.env.GOOGLE_GENERATIVE_AI_API_KEY = 'test-key';
+    fakeDbBundle.state.tenants[0].is_active = false;
+
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const res = await debugPost(
+      new Request('http://localhost:3000/api/ai/debug', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: LIVE_TENANT_ID,
+          trackingId: 'trk-live-1',
+          messages: [makeUserUiMessage('Why did this fail?')],
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(409);
+    expect(await res.json()).toMatchObject({ code: 'TENANT_PAUSED' });
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('records SHA-256 hashed audit_logs rows when AI tools query secondary users', async () => {
+    await loginAs('tier2_support', 'tier2@example.com');
+
+    let stepNum = 0;
+    const mockModel = new MockLanguageModelV3({
+      doStream: async () => {
+        stepNum += 1;
+        if (stepNum === 1) {
+          return {
+            stream: simulateReadableStream({
+              chunks: [
+                {
+                  type: 'tool-call',
+                  toolCallId: 'call-mfa-bob',
+                  toolName: 'get_user_mfa_devices',
+                  input: JSON.stringify({ userId: 'bob@example.com' }),
+                },
+                {
+                  type: 'tool-call',
+                  toolCallId: 'call-runs-bob',
+                  toolName: 'list_other_runs_for_user',
+                  input: JSON.stringify({ userQuery: 'bob' }),
+                },
+                {
+                  type: 'finish',
+                  finishReason: { unified: 'tool-calls', raw: undefined },
+                  logprobs: undefined,
+                  usage: {
+                    inputTokens: { total: 50, noCache: 50, cacheRead: undefined, cacheWrite: undefined },
+                    outputTokens: { total: 15, text: 15, reasoning: undefined },
+                  },
+                },
+              ],
+            }),
+          };
+        }
+        return {
+          stream: simulateReadableStream({
+            chunks: [
+              { type: 'text-start', id: 'txt-done' },
+              { type: 'text-delta', id: 'txt-done', delta: 'Checked secondary user.' },
+              { type: 'text-end', id: 'txt-done' },
+              {
+                type: 'finish',
+                finishReason: { unified: 'stop', raw: undefined },
+                logprobs: undefined,
+                usage: {
+                  inputTokens: { total: 70, noCache: 70, cacheRead: undefined, cacheWrite: undefined },
+                  outputTokens: { total: 10, text: 10, reasoning: undefined },
+                },
+              },
+            ],
+          }),
+        };
+      },
+    });
+    vi.spyOn(aiModelMod, 'resolveAiModel').mockReturnValue(mockModel);
+
+    const res = await debugPost(
+      new Request('http://localhost:3000/api/ai/debug', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: DEMO_TENANT_ID,
+          trackingId: 'trk-demo-script-fail-001',
+          messages: [makeUserUiMessage('Compare against bob@example.com')],
+        }),
+      }),
+    );
+
+    expect(res.status).toBe(200);
+    await res.text();
+
+    const actions = fakeDbBundle.state.auditLogs.map((row) => row.action);
+    expect(actions).toContain('ai.debug');
+    expect(actions).toContain('ai.tool.user_snapshot');
+    expect(actions).toContain('ai.tool.runs_search');
+
+    const mfaAudit = fakeDbBundle.state.auditLogs.find((r) => r.action === 'ai.tool.user_snapshot');
+    expect(mfaAudit).toMatchObject({
+      target_hash: hashTarget('bob@example.com'),
+      tracking_id: 'trk-demo-script-fail-001',
+      tree_name: 'ComplexLoginJourney',
+    });
+
+    const runsAudit = fakeDbBundle.state.auditLogs.find((r) => r.action === 'ai.tool.runs_search');
+    expect(runsAudit).toMatchObject({
+      target_hash: hashTarget('bob'),
+      tracking_id: 'trk-demo-script-fail-001',
+      tree_name: 'ComplexLoginJourney',
+    });
+
+    expect(JSON.stringify(fakeDbBundle.state.auditLogs).toLowerCase()).not.toContain('bob');
+  });
 });

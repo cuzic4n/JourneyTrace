@@ -1,6 +1,9 @@
 import { HttpRequestError } from '@/lib/auth/rbac';
 import { validateTenantFqdn } from '@/lib/security/ssrf';
-import type { TenantWithSecrets } from '@/lib/tenants/repository';
+import {
+  assertTenantActiveForLiveCall,
+  type TenantWithSecrets,
+} from '@/lib/tenants/repository';
 import { AicApiError, AicTenantAsleepError, assertSafePathSegment } from './errors';
 
 export const DEFAULT_AIC_TIMEOUT_MS = 15_000;
@@ -148,6 +151,8 @@ export async function aicFetch(
   path: string,
   init?: RequestInit & { timeoutMs?: number },
 ): Promise<Response> {
+  assertTenantActiveForLiveCall(tenant);
+
   let origin: string;
   try {
     const validated = await validateTenantFqdn(tenant.fqdn);

@@ -398,4 +398,96 @@ describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
     // Safe non-stack-trace message remains readable
     expect(tier2Trace.steps[0].debugLogs[1].message).toContain('Risk score exceeded threshold');
   });
+
+  it('redactTraceForRole redacts JSON arrays, truncated JSON, and embedded/prefixed JSON payloads for tier2_support', () => {
+    const authEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.000Z',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-json',
+          trackingIds: ['trk-json-leak'],
+          principal: ['alice'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'n1',
+                displayName: 'Risk Script',
+                nodeType: 'ScriptedDecisionNode',
+                nodeOutcome: 'Error',
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const debugEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.100Z',
+        source: 'am-everything',
+        payload: {
+          level: 'ERROR',
+          transactionId: 'tx-json',
+          message: '[{"secret":"ARRAY_SECRET_ABC"}]',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.200Z',
+        source: 'am-everything',
+        payload: {
+          level: 'ERROR',
+          transactionId: 'tx-json',
+          message: '{"secret":"TRUNCATED_SECRET_DEF',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.300Z',
+        source: 'am-everything',
+        payload: {
+          level: 'ERROR',
+          transactionId: 'tx-json',
+          message: 'Script failure {"token":"PREFIXED_SECRET_XYZ"}',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.400Z',
+        source: 'am-everything',
+        payload: {
+          level: 'ERROR',
+          transactionId: 'tx-json',
+          message: 'Error payload: [{"internal":"ARRAY_PREFIX_456"}]',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.500Z',
+        source: 'am-everything',
+        payload:
+          'amAuth:12/07/2026 10:00:00:500 AM UTC: Thread[http-nio-8080-exec-3]: TransactionId[tx-json] WARN: Risk score exceeded threshold',
+      },
+    ];
+
+    const rawTrace = reconstructRunTrace(authEvents, debugEvents, { trackingId: 'trk-json-leak' });
+    const tier2Trace = redactTraceForRole(rawTrace, 'tier2_support');
+
+    const serialized = JSON.stringify(tier2Trace);
+    expect(serialized).not.toContain('ARRAY_SECRET_ABC');
+    expect(serialized).not.toContain('TRUNCATED_SECRET_DEF');
+    expect(serialized).not.toContain('PREFIXED_SECRET_XYZ');
+    expect(serialized).not.toContain('ARRAY_PREFIX_456');
+    expect(serialized).not.toContain('"secret"');
+    expect(serialized).not.toContain('"token"');
+    expect(serialized).not.toContain('"internal"');
+
+    const msgs = tier2Trace.steps[0].debugLogs.map((l) => l.message);
+    expect(msgs[0]).toMatch(/redacted/i);
+    expect(msgs[1]).toMatch(/redacted/i);
+    expect(msgs[2]).toContain('Script failure');
+    expect(msgs[2]).toContain('[redacted raw payload]');
+    expect(msgs[3]).toContain('Error payload:');
+    expect(msgs[3]).toContain('[redacted raw payload]');
+    expect(msgs[4]).toContain('Thread[http-nio-8080-exec-3]');
+    expect(msgs[4]).toContain('Risk score exceeded threshold');
+  });
 });
