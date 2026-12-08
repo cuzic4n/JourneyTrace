@@ -16,6 +16,7 @@ vi.mock('node:dns/promises', () => ({
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 import { AicTenantAsleepError } from '@/lib/aic/errors';
 import { escapeCrestFilterValue, getUserSnapshot, resolveUser } from '@/lib/aic/users';
+import { HttpRequestError } from '@/lib/auth/rbac';
 
 async function makeTenantWithKey(
   overrides?: Partial<TenantWithSecrets>,
@@ -304,5 +305,20 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
         lastUsedAt: null,
       },
     ]);
+  });
+
+  it('rejects dot-segment and delimiter userIds (., .., /, \\, ?, #) and invalid tenant realm with 400 before calling fetch', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const tenant = await makeTenantWithKey();
+    for (const badUserId of ['', '   ', '.', '..', 'a/b', 'a\\b', 'a?b', 'a#b']) {
+      await expect(getUserSnapshot(tenant, badUserId)).rejects.toBeInstanceOf(HttpRequestError);
+    }
+
+    const badRealmTenant = await makeTenantWithKey({ realm: '..' });
+    await expect(getUserSnapshot(badRealmTenant, 'user-1')).rejects.toBeInstanceOf(HttpRequestError);
+
+    expect(fetchSpy).not.toHaveBeenCalled();
   });
 });

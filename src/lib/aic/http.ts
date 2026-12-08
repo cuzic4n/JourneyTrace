@@ -1,7 +1,7 @@
 import { HttpRequestError } from '@/lib/auth/rbac';
 import { validateTenantFqdn } from '@/lib/security/ssrf';
 import type { TenantWithSecrets } from '@/lib/tenants/repository';
-import { AicApiError, AicTenantAsleepError } from './errors';
+import { AicApiError, AicTenantAsleepError, assertSafePathSegment } from './errors';
 
 export const DEFAULT_AIC_TIMEOUT_MS = 15_000;
 
@@ -23,7 +23,7 @@ const ASLEEP_NETWORK_CODES = new Set([
 
 /** Returns the canonical ForgeRock AM realm REST path prefix for a tenant realm. */
 export function amRealmBasePath(realm: string): string {
-  const clean = realm.trim().replace(/^\/+/, '') || 'alpha';
+  const clean = assertSafePathSegment(realm, 'Tenant realm', 'INVALID_REALM');
   if (clean === 'root') {
     return '/am/json/realms/root';
   }
@@ -104,6 +104,26 @@ function buildTargetUrl(origin: string, path: string): string {
   }
 
   const normalizedPath = trimmed.startsWith('/') ? trimmed : `/${trimmed}`;
+  const pathOnly = normalizedPath.split(/[?#]/, 1)[0];
+  for (const rawSegment of pathOnly.split('/')) {
+    let decodedSegment: string;
+    try {
+      decodedSegment = decodeURIComponent(rawSegment);
+    } catch {
+      throw new AicApiError(400, 'Invalid AIC target path', 'AIC_INVALID_PATH');
+    }
+    const trimmedRaw = rawSegment.trim();
+    const trimmedDecoded = decodedSegment.trim();
+    if (
+      trimmedRaw === '.' ||
+      trimmedRaw === '..' ||
+      trimmedDecoded === '.' ||
+      trimmedDecoded === '..'
+    ) {
+      throw new AicApiError(400, 'Invalid AIC target path', 'AIC_INVALID_PATH');
+    }
+  }
+
   let url: URL;
   try {
     url = new URL(normalizedPath, origin);

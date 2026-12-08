@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { handleRouteError } from '@/lib/auth/rbac';
+import { HttpRequestError, handleRouteError } from '@/lib/auth/rbac';
 
 export const DEFAULT_TENANT_ASLEEP_MESSAGE =
   'Tenant appears asleep or warming up (~20 min after spin-up)';
@@ -45,13 +45,48 @@ export class AicApiError extends Error {
   }
 }
 
-/** Safely URI-decodes and trims a Next.js route parameter without throwing on malformed percent sequences. */
-export function decodeRouteParam(value: string): string {
-  try {
-    return decodeURIComponent(value).trim();
-  } catch {
-    return value.trim();
+/**
+ * Validates that a dynamic identifier intended for a single AIC REST path segment
+ * is non-empty and cannot traverse or inject path/query/fragment delimiters.
+ */
+export function assertSafePathSegment(
+  value: string,
+  label = 'Path parameter',
+  code = 'INVALID_PATH_SEGMENT',
+): string {
+  if (typeof value !== 'string') {
+    throw new HttpRequestError(400, `${label} is required`, code);
   }
+  const trimmed = value.trim();
+  if (!trimmed) {
+    throw new HttpRequestError(400, `${label} is required`, code);
+  }
+  if (
+    trimmed === '.' ||
+    trimmed === '..' ||
+    trimmed.includes('/') ||
+    trimmed.includes('\\') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#')
+  ) {
+    throw new HttpRequestError(400, `Invalid ${label.toLowerCase()}`, code);
+  }
+  return trimmed;
+}
+
+/**
+ * URI-decodes, trims, and validates a Next.js route parameter as a single safe
+ * path segment, throwing `HttpRequestError(400)` on malformed or traversal inputs.
+ */
+export function decodeRouteParam(value: string): string {
+  const rawTrimmed = assertSafePathSegment(value, 'Route parameter', 'INVALID_ROUTE_PARAM');
+  let decoded: string;
+  try {
+    decoded = decodeURIComponent(rawTrimmed);
+  } catch {
+    throw new HttpRequestError(400, 'Malformed route parameter', 'INVALID_ROUTE_PARAM');
+  }
+  return assertSafePathSegment(decoded, 'Route parameter', 'INVALID_ROUTE_PARAM');
 }
 
 /**

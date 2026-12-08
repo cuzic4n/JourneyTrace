@@ -14,7 +14,7 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 import { AicApiError, AicTenantAsleepError } from '@/lib/aic/errors';
-import { aicFetch } from '@/lib/aic/http';
+import { aicFetch, amRealmBasePath } from '@/lib/aic/http';
 import { clearAccessTokenCache, getServiceAccountAccessToken } from '@/lib/aic/auth';
 import { HttpRequestError } from '@/lib/auth/rbac';
 
@@ -137,6 +137,39 @@ describe('aicFetch (Review Focus #1: sleeping tenant handling & SSRF)', () => {
         redirect: 'error',
       }),
     );
+  });
+
+  it('rejects dot-segment traversal paths (., .., %2e, %2e%2e) with 400 AIC_INVALID_PATH before calling fetch', async () => {
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const traversalPaths = [
+      '.',
+      '..',
+      '/am/json/trees/.',
+      '/am/json/trees/..',
+      '/am/json/trees/%2e',
+      '/am/json/trees/%2e%2e',
+      '/am/json/trees/%2E%2E',
+      '/am/json/trees/.%2e/child',
+      '/am/json/trees/..#fragment',
+      '/am/json/trees/%2e%2e?query=1',
+    ];
+
+    for (const badPath of traversalPaths) {
+      await expect(aicFetch(makeTenant(), badPath)).rejects.toSatisfy(
+        (err: unknown) =>
+          err instanceof AicApiError &&
+          err.status === 400 &&
+          err.code === 'AIC_INVALID_PATH',
+      );
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    for (const badRealm of ['', '.', '..', 'alpha/beta', 'alpha\\beta', 'alpha?x', 'alpha#y']) {
+      expect(() => amRealmBasePath(badRealm)).toThrowError(HttpRequestError);
+    }
   });
 });
 

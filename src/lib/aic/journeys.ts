@@ -1,10 +1,10 @@
 import { and, eq } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { journeyCache, type UserRole } from '@/db/schema';
-import { HttpRequestError, canViewSensitiveDetails } from '@/lib/auth/rbac';
+import { canViewSensitiveDetails } from '@/lib/auth/rbac';
 import type { TenantWithSecrets } from '@/lib/tenants/repository';
 import { getServiceAccountAccessToken } from './auth';
-import { AicApiError } from './errors';
+import { AicApiError, assertSafePathSegment } from './errors';
 import { aicFetch, amRealmBasePath } from './http';
 
 export const MAX_INNER_TREE_DEPTH = 5;
@@ -151,7 +151,10 @@ async function fetchNodeConfig(
   nodeType: string,
   nodeId: string,
 ): Promise<Record<string, unknown>> {
-  const path = `${amRealmBasePath(realm)}/realm-config/authentication/authenticationtrees/nodes/${encodeURIComponent(nodeType)}/${encodeURIComponent(nodeId)}`;
+  const safeRealm = assertSafePathSegment(realm, 'Tenant realm', 'INVALID_REALM');
+  const safeNodeType = assertSafePathSegment(nodeType, 'Node type', 'INVALID_NODE_TYPE');
+  const safeNodeId = assertSafePathSegment(nodeId, 'Node ID', 'INVALID_NODE_ID');
+  const path = `${amRealmBasePath(safeRealm)}/realm-config/authentication/authenticationtrees/nodes/${encodeURIComponent(safeNodeType)}/${encodeURIComponent(safeNodeId)}`;
   try {
     const res = await aicFetch(tenant, path, {
       method: 'GET',
@@ -160,7 +163,7 @@ async function fetchNodeConfig(
     return asRecord(await res.json());
   } catch (err) {
     if (err instanceof AicApiError && err.status === 404) {
-      return { _id: nodeId, nodeType, missingConfig: true };
+      return { _id: safeNodeId, nodeType: safeNodeType, missingConfig: true };
     }
     throw err;
   }
@@ -172,7 +175,9 @@ async function fetchDecodedScript(
   realm: string,
   scriptId: string,
 ): Promise<DecodedScript | null> {
-  const path = `${amRealmBasePath(realm)}/scripts/${encodeURIComponent(scriptId)}`;
+  const safeRealm = assertSafePathSegment(realm, 'Tenant realm', 'INVALID_REALM');
+  const safeScriptId = assertSafePathSegment(scriptId, 'Script ID', 'INVALID_SCRIPT_ID');
+  const path = `${amRealmBasePath(safeRealm)}/scripts/${encodeURIComponent(safeScriptId)}`;
   try {
     const res = await aicFetch(tenant, path, {
       method: 'GET',
@@ -183,8 +188,8 @@ async function fetchDecodedScript(
     const decodedSource = encoded ? Buffer.from(encoded, 'base64').toString('utf8') : '';
 
     return {
-      id: typeof raw._id === 'string' && raw._id ? raw._id : scriptId,
-      name: typeof raw.name === 'string' && raw.name ? raw.name : scriptId,
+      id: typeof raw._id === 'string' && raw._id ? raw._id : safeScriptId,
+      name: typeof raw.name === 'string' && raw.name ? raw.name : safeScriptId,
       language: typeof raw.language === 'string' && raw.language ? raw.language : 'JAVASCRIPT',
       ...(typeof raw.context === 'string' && raw.context ? { context: raw.context } : {}),
       ...(typeof raw.description === 'string' && raw.description
@@ -224,13 +229,14 @@ async function fetchAndCacheJourneyInternal(
   treeName: string,
   ctx: InternalFetchContext,
 ): Promise<JourneyBundle> {
-  const realm = tenant.realm?.trim() || 'alpha';
+  const safeTreeName = assertSafePathSegment(treeName, 'Journey tree name', 'INVALID_TREE_NAME');
+  const realm = assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
   const nextVisited = new Set(ctx.visited);
-  nextVisited.add(treeName);
+  nextVisited.add(safeTreeName);
 
   const treeRes = await aicFetch(
     tenant,
-    `${amRealmBasePath(realm)}/realm-config/authentication/authenticationtrees/trees/${encodeURIComponent(treeName)}`,
+    `${amRealmBasePath(realm)}/realm-config/authentication/authenticationtrees/trees/${encodeURIComponent(safeTreeName)}`,
     {
       method: 'GET',
       headers: { authorization: `Bearer ${ctx.token}` },
@@ -249,7 +255,7 @@ async function fetchAndCacheJourneyInternal(
       and(
         eq(journeyCache.tenantId, tenant.id),
         eq(journeyCache.realm, realm),
-        eq(journeyCache.treeName, treeName),
+        eq(journeyCache.treeName, safeTreeName),
       ),
     )
     .limit(1);
@@ -334,7 +340,7 @@ async function fetchAndCacheJourneyInternal(
       .values({
         tenantId: tenant.id,
         realm,
-        treeName,
+        treeName: safeTreeName,
         rev,
         treeJson: finalTreeJson,
         nodesJson: finalNodesJson,
@@ -376,7 +382,7 @@ async function fetchAndCacheJourneyInternal(
   }
 
   return {
-    treeName,
+    treeName: safeTreeName,
     realm,
     rev,
     treeJson: finalTreeJson,
@@ -397,10 +403,8 @@ export async function fetchAndCacheJourney(
   treeName: string,
   opts?: FetchJourneyOptions,
 ): Promise<JourneyBundle> {
-  const cleanTreeName = treeName.trim();
-  if (!cleanTreeName) {
-    throw new HttpRequestError(400, 'Journey tree name is required', 'INVALID_TREE_NAME');
-  }
+  const cleanTreeName = assertSafePathSegment(treeName, 'Journey tree name', 'INVALID_TREE_NAME');
+  assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
 
   const db = opts?.db ?? getDb();
   const token = await getServiceAccountAccessToken(tenant);
@@ -423,14 +427,16 @@ async function loadCachedJourneyInternal(
   depth: number,
   db: Database,
 ): Promise<JourneyBundle | null> {
+  const safeRealm = assertSafePathSegment(realm, 'Tenant realm', 'INVALID_REALM');
+  const safeTreeName = assertSafePathSegment(treeName, 'Journey tree name', 'INVALID_TREE_NAME');
   const rows = await db
     .select()
     .from(journeyCache)
     .where(
       and(
         eq(journeyCache.tenantId, tenantId),
-        eq(journeyCache.realm, realm),
-        eq(journeyCache.treeName, treeName),
+        eq(journeyCache.realm, safeRealm),
+        eq(journeyCache.treeName, safeTreeName),
       ),
     )
     .limit(1);
@@ -441,7 +447,7 @@ async function loadCachedJourneyInternal(
   }
 
   const nextVisited = new Set(visited);
-  nextVisited.add(treeName);
+  nextVisited.add(safeTreeName);
 
   const nestedTrees: Record<string, JourneyBundle> = {};
   if (depth < MAX_INNER_TREE_DEPTH) {
@@ -452,7 +458,7 @@ async function loadCachedJourneyInternal(
       }
       const childBundle = await loadCachedJourneyInternal(
         tenantId,
-        realm,
+        safeRealm,
         childTreeName,
         nextVisited,
         depth + 1,
@@ -486,12 +492,8 @@ export async function getCachedJourneyForRole(
   role: UserRole,
   opts?: { db?: Database; visited?: Set<string> },
 ): Promise<JourneyBundle | null> {
-  const cleanTreeName = treeName.trim();
-  if (!cleanTreeName) {
-    return null;
-  }
-
-  const realm = tenant.realm?.trim() || 'alpha';
+  const cleanTreeName = assertSafePathSegment(treeName, 'Journey tree name', 'INVALID_TREE_NAME');
+  const realm = assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
   const db = opts?.db ?? getDb();
   const bundle = await loadCachedJourneyInternal(
     tenant.id,

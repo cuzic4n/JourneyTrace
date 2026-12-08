@@ -383,4 +383,83 @@ describe('AIC journey & user snapshot API routes', () => {
       httpStatus: 502,
     });
   });
+
+  it('rejects dot-segment and delimiter route params (%2e%2e, .., ., /, \\, ?, #) with 400 and never calls fetch', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    const badParams = ['%2e%2e', '..', '.', '%2e', '', 'a%2fb', 'a%5cb', 'a%3fb', 'a%23b'];
+
+    for (const bad of badParams) {
+      const jRes = await journeyGet(
+        new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/${bad || 'empty'}`),
+        { params: Promise.resolve({ id: TENANT_ID, treeName: bad }) },
+      );
+      expect(jRes.status).toBe(400);
+
+      const sRes = await journeySyncPost(
+        new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/${bad || 'empty'}/sync`, {
+          method: 'POST',
+        }),
+        { params: Promise.resolve({ id: TENANT_ID, treeName: bad }) },
+      );
+      expect(sRes.status).toBe(400);
+
+      const uRes = await userSnapshotGet(
+        new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/users/${bad || 'empty'}/snapshot`),
+        { params: Promise.resolve({ id: TENANT_ID, userId: bad }) },
+      );
+      expect(uRes.status).toBe(400);
+    }
+
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('rejects untrusted AIC InnerTreeEvaluatorNode tree ".." with 400 without fetching or caching parent endpoints', async () => {
+    await loginAs('iam_engineer', 'eng@example.com');
+
+    const requestedPaths: string[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const path = new URL(url).pathname;
+      requestedPaths.push(path);
+      if (path === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (path.endsWith('/trees/ParentTree')) {
+        return new Response(
+          JSON.stringify({
+            _id: 'ParentTree',
+            _rev: 'rev-1',
+            nodes: {
+              n1: {
+                displayName: 'Inner',
+                nodeType: 'InnerTreeEvaluatorNode',
+                x: 1,
+                y: 2,
+                connections: {},
+              },
+            },
+            staticNodes: {},
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.endsWith('/nodes/InnerTreeEvaluatorNode/n1')) {
+        return new Response(JSON.stringify({ _id: 'n1', tree: '..' }), { status: 200 });
+      }
+      return new Response('Unexpected fetch', { status: 500 });
+    }) as typeof fetch;
+
+    const res = await journeyGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/journeys/ParentTree`),
+      { params: Promise.resolve({ id: TENANT_ID, treeName: 'ParentTree' }) },
+    );
+
+    expect(res.status).toBe(400);
+    expect(requestedPaths.some((p) => p.endsWith('/trees/..') || p === '/am/json/realms/root/realms/alpha/realm-config/authentication/authenticationtrees')).toBe(false);
+    expect(fakeDbBundle.state.journeyCache.some((row) => row.tree_name === '..')).toBe(false);
+  });
 });

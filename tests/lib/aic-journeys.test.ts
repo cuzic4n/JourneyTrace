@@ -22,6 +22,7 @@ vi.mock('node:dns/promises', () => ({
 
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 import { fetchAndCacheJourney, getCachedJourneyForRole } from '@/lib/aic/journeys';
+import { HttpRequestError } from '@/lib/auth/rbac';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
 
@@ -354,5 +355,72 @@ describe('AIC journey/script loader & RBAC cache (Review Focus #4)', () => {
     revValue = 'rev-2';
     await fetchAndCacheJourney(tenant, 'Chain0');
     expect(nodeFetchCount).toBeGreaterThan(beforeRevChange);
+  });
+
+  it('rejects invalid treeName, realm, nodeId, and scriptId segments with 400 without issuing traversal fetches', async () => {
+    const tenant = await seedTenantInDb();
+    const fetchSpy = vi.fn().mockImplementation(async (url: string) => {
+      const path = new URL(url).pathname;
+      if (path === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (path.endsWith('/trees/BadScriptTree')) {
+        return new Response(
+          JSON.stringify({
+            _id: 'BadScriptTree',
+            _rev: 'rev-1',
+            nodes: {
+              n1: { displayName: 'Script', nodeType: 'ScriptedDecisionNode', x: 1, y: 2, connections: {} },
+            },
+            staticNodes: {},
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.endsWith('/nodes/ScriptedDecisionNode/n1')) {
+        return new Response(JSON.stringify({ _id: 'n1', script: '..' }), { status: 200 });
+      }
+      if (path.endsWith('/trees/BadNodeIdTree')) {
+        return new Response(
+          JSON.stringify({
+            _id: 'BadNodeIdTree',
+            _rev: 'rev-1',
+            nodes: {
+              '..': { displayName: 'Traversal', nodeType: 'ScriptedDecisionNode', x: 1, y: 2, connections: {} },
+            },
+            staticNodes: {},
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Unexpected', { status: 500 });
+    });
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    for (const badTree of ['', '.', '..', 'a/b', 'a\\b', 'a?b', 'a#b']) {
+      await expect(fetchAndCacheJourney(tenant, badTree)).rejects.toBeInstanceOf(HttpRequestError);
+      await expect(getCachedJourneyForRole(tenant, badTree, 'iam_engineer')).rejects.toBeInstanceOf(
+        HttpRequestError,
+      );
+    }
+
+    const badRealmTenant = await seedTenantInDb({ realm: 'alpha/..' });
+    await expect(fetchAndCacheJourney(badRealmTenant, 'TreeA')).rejects.toBeInstanceOf(
+      HttpRequestError,
+    );
+    expect(fetchSpy).not.toHaveBeenCalled();
+
+    await expect(fetchAndCacheJourney(tenant, 'BadScriptTree')).rejects.toBeInstanceOf(
+      HttpRequestError,
+    );
+    await expect(fetchAndCacheJourney(tenant, 'BadNodeIdTree')).rejects.toBeInstanceOf(
+      HttpRequestError,
+    );
+
+    const calledUrls = fetchSpy.mock.calls.map(([u]) => String(u));
+    expect(calledUrls.some((u) => u.includes('/scripts/..') || u.endsWith('/scripts'))).toBe(false);
+    expect(calledUrls.some((u) => u.includes('/ScriptedDecisionNode/..'))).toBe(false);
   });
 });

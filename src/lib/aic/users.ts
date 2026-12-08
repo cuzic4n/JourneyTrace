@@ -1,7 +1,7 @@
 import { HttpRequestError } from '@/lib/auth/rbac';
 import type { TenantWithSecrets } from '@/lib/tenants/repository';
 import { getServiceAccountAccessToken } from './auth';
-import { AicApiError } from './errors';
+import { AicApiError, assertSafePathSegment } from './errors';
 import { aicFetch, amRealmBasePath } from './http';
 
 export type MfaFactorType = 'webauthn' | 'oath' | 'push' | 'bound';
@@ -49,11 +49,12 @@ export function escapeCrestFilterValue(input: string): string {
 }
 
 function resolveSchemaConfig(tenant: TenantWithSecrets): {
+  realm: string;
   managedUserObject: string;
   usernameAttribute: string;
   emailAttribute: string;
 } {
-  const realm = tenant.realm?.trim() || 'alpha';
+  const realm = assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
   const managedUserObject = tenant.managedUserObject?.trim() || `${realm}_user`;
   const usernameAttribute = tenant.usernameAttribute?.trim() || 'userName';
   const emailAttribute = tenant.emailAttribute?.trim() || 'mail';
@@ -65,7 +66,7 @@ function resolveSchemaConfig(tenant: TenantWithSecrets): {
     throw new HttpRequestError(400, 'Invalid tenant user attribute name', 'INVALID_TENANT_SCHEMA');
   }
 
-  return { managedUserObject, usernameAttribute, emailAttribute };
+  return { realm, managedUserObject, usernameAttribute, emailAttribute };
 }
 
 function normalizeTimestamp(value: unknown): string | null {
@@ -178,8 +179,9 @@ async function fetch2faFactorDevices(
   lookupId: string,
   factor: MfaFactorType,
 ): Promise<{ notFound: boolean; devices: SafeMfaDevice[] }> {
-  const realm = tenant.realm?.trim() || 'alpha';
-  const path = `${amRealmBasePath(realm)}/users/${encodeURIComponent(lookupId)}/devices/2fa/${factor}`;
+  const realm = assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
+  const safeLookupId = assertSafePathSegment(lookupId, 'User ID', 'INVALID_USER_ID');
+  const path = `${amRealmBasePath(realm)}/users/${encodeURIComponent(safeLookupId)}/devices/2fa/${factor}`;
 
   try {
     const res = await aicFetch(tenant, path, {
@@ -275,18 +277,16 @@ export async function getUserSnapshot(
   tenant: TenantWithSecrets,
   userId: string,
 ): Promise<UserSnapshot> {
-  const trimmedUserId = userId.trim();
-  if (!trimmedUserId) {
-    throw new HttpRequestError(400, 'User ID is required', 'INVALID_USER_ID');
-  }
+  const trimmedUserId = assertSafePathSegment(userId, 'User ID', 'INVALID_USER_ID');
 
   const { managedUserObject, usernameAttribute, emailAttribute } = resolveSchemaConfig(tenant);
   const token = await getServiceAccountAccessToken(tenant);
 
   const fetchIdmById = async (targetId: string): Promise<Record<string, unknown>> => {
+    const safeTargetId = assertSafePathSegment(targetId, 'User ID', 'INVALID_USER_ID');
     const res = await aicFetch(
       tenant,
-      `/openidm/managed/${encodeURIComponent(managedUserObject)}/${encodeURIComponent(targetId)}`,
+      `/openidm/managed/${encodeURIComponent(managedUserObject)}/${encodeURIComponent(safeTargetId)}`,
       {
         method: 'GET',
         headers: {
