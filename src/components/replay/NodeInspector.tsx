@@ -1,0 +1,691 @@
+'use client';
+
+import { useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import {
+  AlertTriangle,
+  Code2,
+  FileJson,
+  GitBranch,
+  Layers,
+  Lock,
+  Terminal,
+} from 'lucide-react';
+import type { UserRole } from '@/db/schema';
+import type { DecodedScript, JourneyBundle } from '@/lib/aic/journeys';
+import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
+import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
+
+interface NodeInspectorProps {
+  bundle: JourneyBundle | null;
+  trace: JourneyTrace | null;
+  selectedNodeId: string | null;
+  activeStepIndex: number | null;
+  userRole: UserRole;
+  onOpenInnerTree?: (treeName: string) => void;
+}
+
+type InspectorTabId = 'overview' | 'config' | 'script';
+
+function asRecord(value: unknown): Record<string, unknown> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) {
+    return value as Record<string, unknown>;
+  }
+  return {};
+}
+
+function formatDurationMs(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '0ms';
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  return `${(ms / 1000).toFixed(2)}s`;
+}
+
+function extractLineNumbersFromLogs(steps: JourneyTraceStep[]): Set<number> {
+  const lines = new Set<number>();
+  const re = /\bline(?:\s+number)?\s+(\d+)\b/gi;
+  for (const step of steps) {
+    for (const log of step.debugLogs) {
+      let match: RegExpExecArray | null;
+      while ((match = re.exec(log.message)) !== null) {
+        const lineNum = Number.parseInt(match[1], 10);
+        if (Number.isFinite(lineNum) && lineNum > 0) {
+          lines.add(lineNum);
+        }
+      }
+      re.lastIndex = 0;
+    }
+  }
+  return lines;
+}
+
+function getLogLevelBadge(level: string): string {
+  const upper = level.toUpperCase();
+  if (upper === 'ERROR' || upper === 'FATAL' || upper === 'SEVERE') {
+    return 'bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200';
+  }
+  if (upper === 'WARN' || upper === 'WARNING') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200';
+  }
+  return 'bg-slate-200 text-slate-700 dark:bg-slate-800 dark:text-slate-300';
+}
+
+export function NodeInspector({
+  bundle,
+  trace,
+  selectedNodeId,
+  activeStepIndex,
+  userRole,
+  onOpenInnerTree,
+}: NodeInspectorProps) {
+  const [activeTab, setActiveTab] = useState<InspectorTabId>('overview');
+  const tabRefs = useRef<Record<InspectorTabId, HTMLButtonElement | null>>({
+    overview: null,
+    config: null,
+    script: null,
+  });
+
+  const activeScrubStep =
+    trace && activeStepIndex !== null && activeStepIndex >= 0 && activeStepIndex < trace.steps.length
+      ? trace.steps[activeStepIndex]
+      : null;
+
+  const effectiveNodeId = selectedNodeId ?? activeScrubStep?.nodeId ?? trace?.run.lastNodeId ?? null;
+
+  const nodeDetails = useMemo(() => {
+    if (!bundle || !effectiveNodeId) {
+      return null;
+    }
+
+    const treeNodes = asRecord(bundle.treeJson.nodes);
+    const staticNodes = asRecord(bundle.treeJson.staticNodes);
+    const nodesJson = asRecord(bundle.nodesJson);
+    const scriptsJson = asRecord(bundle.scriptsJson);
+
+    const treeMeta = asRecord(treeNodes[effectiveNodeId]);
+    const isStatic = Boolean(staticNodes[effectiveNodeId]) && !treeNodes[effectiveNodeId];
+    const nodeConfig = asRecord(nodesJson[effectiveNodeId]);
+
+    const nodeType = isStatic
+      ? effectiveNodeId === 'startNode'
+        ? 'StartNode'
+        : effectiveNodeId === AIC_SUCCESS_NODE_ID
+          ? 'Success'
+          : effectiveNodeId === AIC_FAILURE_NODE_ID
+            ? 'Failure'
+            : 'StaticNode'
+      : (typeof treeMeta.nodeType === 'string' && treeMeta.nodeType) ||
+        (typeof nodeConfig.nodeType === 'string' && nodeConfig.nodeType) ||
+        (typeof asRecord(nodeConfig._type)._id === 'string'
+          ? String(asRecord(nodeConfig._type)._id)
+          : '') ||
+        'UnknownNode';
+
+    const displayName = isStatic
+      ? effectiveNodeId === 'startNode'
+        ? 'Start'
+        : effectiveNodeId === AIC_SUCCESS_NODE_ID
+          ? 'Success'
+          : effectiveNodeId === AIC_FAILURE_NODE_ID
+            ? 'Failure'
+            : effectiveNodeId
+      : (typeof treeMeta.displayName === 'string' && treeMeta.displayName) ||
+        (typeof nodeConfig.displayName === 'string' && nodeConfig.displayName) ||
+        nodeType;
+
+    const connections = asRecord(treeMeta.connections) as Record<string, string>;
+    const outcomes = Object.entries(connections).filter(
+      ([, target]) => typeof target === 'string' && target.length > 0,
+    );
+
+    const pageChildren = Array.isArray(nodeConfig.nodes)
+      ? nodeConfig.nodes
+          .map((raw) => {
+            const c = asRecord(raw);
+            const cid =
+              (typeof c._id === 'string' && c._id) || (typeof c.id === 'string' && c.id) || '';
+            if (!cid) return null;
+            const cConfig = asRecord(nodesJson[cid]);
+            return {
+              id: cid,
+              nodeType:
+                (typeof c.nodeType === 'string' && c.nodeType) ||
+                (typeof cConfig.nodeType === 'string' && cConfig.nodeType) ||
+                'Node',
+              displayName:
+                (typeof c.displayName === 'string' && c.displayName) ||
+                (typeof cConfig.displayName === 'string' && cConfig.displayName) ||
+                cid,
+              config: cConfig,
+            };
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null)
+      : [];
+
+    const innerTreeName =
+      nodeType === 'InnerTreeEvaluatorNode' && typeof nodeConfig.tree === 'string'
+        ? nodeConfig.tree.trim()
+        : null;
+
+    const scriptId =
+      typeof nodeConfig.script === 'string' &&
+      nodeConfig.script.trim() &&
+      nodeConfig.script.trim() !== '[none]'
+        ? nodeConfig.script.trim()
+        : null;
+
+    const decodedScript =
+      scriptId && scriptsJson[scriptId] && typeof scriptsJson[scriptId] === 'object'
+        ? (scriptsJson[scriptId] as DecodedScript)
+        : null;
+
+    const matchingSteps = (trace?.steps ?? []).filter((s) => s.nodeId === effectiveNodeId);
+    const highlightedLines = extractLineNumbersFromLogs(matchingSteps);
+
+    return {
+      nodeId: effectiveNodeId,
+      displayName,
+      nodeType,
+      isStatic,
+      treeMeta,
+      nodeConfig,
+      outcomes,
+      pageChildren,
+      innerTreeName,
+      hasNestedTree: Boolean(innerTreeName && bundle.nestedTrees?.[innerTreeName]),
+      scriptId,
+      decodedScript,
+      matchingSteps,
+      highlightedLines,
+    };
+  }, [bundle, effectiveNodeId, trace]);
+
+  const tabOrder: InspectorTabId[] = ['overview', 'config', 'script'];
+
+  function handleTabKeyDown(event: KeyboardEvent<HTMLButtonElement>, currentTab: InspectorTabId) {
+    const idx = tabOrder.indexOf(currentTab);
+    let nextTab: InspectorTabId | null = null;
+    if (event.key === 'ArrowRight') {
+      nextTab = tabOrder[(idx + 1) % tabOrder.length];
+    } else if (event.key === 'ArrowLeft') {
+      nextTab = tabOrder[(idx - 1 + tabOrder.length) % tabOrder.length];
+    } else if (event.key === 'Home') {
+      nextTab = tabOrder[0];
+    } else if (event.key === 'End') {
+      nextTab = tabOrder[tabOrder.length - 1];
+    }
+    if (nextTab) {
+      event.preventDefault();
+      setActiveTab(nextTab);
+      tabRefs.current[nextTab]?.focus();
+    }
+  }
+
+  if (!bundle || !nodeDetails) {
+    return (
+      <section
+        aria-label="Node inspector"
+        className="rounded-xl border border-slate-200 bg-white p-5 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900"
+      >
+        <p className="text-xs text-slate-500 dark:text-slate-400">
+          Select any node on the journey canvas or step through the trace scrubber to inspect node
+          configurations, outcomes, script source, and correlated{' '}
+          <code className="font-mono">am-everything</code> logs.
+        </p>
+      </section>
+    );
+  }
+
+  const totalDebugLogs = nodeDetails.matchingSteps.reduce(
+    (sum, s) => sum + s.debugLogs.length,
+    0,
+  );
+  const canViewSensitive = userRole === 'iam_engineer';
+
+  return (
+    <section
+      aria-label={`Node inspector for ${nodeDetails.displayName}`}
+      className="rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
+    >
+      {/* Inspector header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-4 py-3 dark:border-slate-800">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="truncate text-sm font-semibold text-slate-900 dark:text-slate-100">
+              {nodeDetails.displayName}
+            </h2>
+            <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {nodeDetails.nodeType}
+            </span>
+          </div>
+          <p className="mt-0.5 truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+            ID: {nodeDetails.nodeId}
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {nodeDetails.hasNestedTree && nodeDetails.innerTreeName && onOpenInnerTree ? (
+            <button
+              type="button"
+              onClick={() => onOpenInnerTree(nodeDetails.innerTreeName!)}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200 dark:hover:bg-blue-900/60"
+            >
+              <GitBranch className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Open {nodeDetails.innerTreeName}</span>
+            </button>
+          ) : null}
+
+          {/* Accessible Tablist */}
+          <div
+            role="tablist"
+            aria-label="Node inspection views"
+            className="flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-100 p-0.5 dark:border-slate-800 dark:bg-slate-950"
+          >
+            <button
+              ref={(el) => {
+                tabRefs.current.overview = el;
+              }}
+              id="inspector-tab-overview"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'overview'}
+              tabIndex={activeTab === 'overview' ? 0 : -1}
+              onClick={() => setActiveTab('overview')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'overview')}
+              className={`relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                activeTab === 'overview'
+                  ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Steps &amp; Logs ({totalDebugLogs})</span>
+            </button>
+
+            <button
+              ref={(el) => {
+                tabRefs.current.config = el;
+              }}
+              id="inspector-tab-config"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'config'}
+              tabIndex={activeTab === 'config' ? 0 : -1}
+              onClick={() => setActiveTab('config')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'config')}
+              className={`relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                activeTab === 'config'
+                  ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <FileJson className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Node Config</span>
+            </button>
+
+            <button
+              ref={(el) => {
+                tabRefs.current.script = el;
+              }}
+              id="inspector-tab-script"
+              type="button"
+              role="tab"
+              aria-selected={activeTab === 'script'}
+              tabIndex={activeTab === 'script' ? 0 : -1}
+              onClick={() => setActiveTab('script')}
+              onKeyDown={(e) => handleTabKeyDown(e, 'script')}
+              className={`relative inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                activeTab === 'script'
+                  ? 'bg-white text-blue-700 shadow-xs dark:bg-slate-800 dark:text-blue-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
+              }`}
+            >
+              <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Script Source</span>
+              {!canViewSensitive && (nodeDetails.scriptId || nodeDetails.nodeType === 'ScriptedDecisionNode') ? (
+                <Lock className="h-3 w-3 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              ) : null}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Tab Panels */}
+      <div className="p-4">
+        {/* Overview & Correlated Step Logs */}
+        <div
+          role="tabpanel"
+          aria-labelledby="inspector-tab-overview"
+          hidden={activeTab !== 'overview'}
+        >
+          <div className="space-y-4">
+            {/* Outcomes & PageNode children summary */}
+            <div className="grid gap-4 md:grid-cols-2">
+              <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Configured Outcomes ({nodeDetails.outcomes.length})
+                </h3>
+                {nodeDetails.outcomes.length === 0 ? (
+                  <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                    Terminal or static node (no outbound connections).
+                  </p>
+                ) : (
+                  <ul className="mt-2 space-y-1">
+                    {nodeDetails.outcomes.map(([outcome, target]) => {
+                      const wasTaken = nodeDetails.matchingSteps.some(
+                        (s) => s.nodeOutcome === outcome,
+                      );
+                      return (
+                        <li
+                          key={`${outcome}-${target}`}
+                          className="flex items-center justify-between gap-2 text-xs"
+                        >
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold ${
+                              wasTaken
+                                ? 'bg-blue-100 text-blue-800 dark:bg-blue-950/80 dark:text-blue-200'
+                                : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                            }`}
+                          >
+                            {outcome}
+                          </span>
+                          <span className="truncate font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            → {target}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              {nodeDetails.pageChildren.length > 0 ? (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>PageNode Child Collectors ({nodeDetails.pageChildren.length})</span>
+                  </h3>
+                  <ul className="mt-2 space-y-1.5">
+                    {nodeDetails.pageChildren.map((child) => (
+                      <li
+                        key={child.id}
+                        className="flex items-center justify-between gap-2 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                      >
+                        <span className="font-medium text-slate-800 dark:text-slate-200">
+                          {child.displayName}
+                        </span>
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          {child.nodeType}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Execution Summary
+                  </h3>
+                  {nodeDetails.matchingSteps.length === 0 ? (
+                    <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+                      This node was not traversed in the selected journey run.
+                    </p>
+                  ) : (
+                    <dl className="mt-2 grid grid-cols-2 gap-2 text-xs">
+                      <div>
+                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">Visits</dt>
+                        <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                          {nodeDetails.matchingSteps.length}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-[11px] text-slate-500 dark:text-slate-400">
+                          Correlated Logs
+                        </dt>
+                        <dd className="font-semibold text-slate-900 dark:text-slate-100">
+                          {totalDebugLogs}
+                        </dd>
+                      </div>
+                    </dl>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {!canViewSensitive ? (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-200">
+                <Lock className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  <strong>Tier-2 Support View:</strong> Raw{' '}
+                  <code className="font-mono">am-everything</code> JSON payloads and internal
+                  Java/Nashorn stack traces are redacted on the server.
+                </span>
+              </div>
+            ) : null}
+
+            {/* Trace Steps & Correlated Debug Logs */}
+            {nodeDetails.matchingSteps.length > 0 ? (
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  Traversed Steps &amp; Correlated Debug Logs
+                </h3>
+                {nodeDetails.matchingSteps.map((step) => (
+                  <div
+                    key={`${step.index}-${step.transactionId}`}
+                    className={`rounded-lg border p-3 ${
+                      step.isFailure
+                        ? 'border-rose-300 bg-rose-50/50 dark:border-rose-900/70 dark:bg-rose-950/25'
+                        : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-slate-100 dark:text-slate-900">
+                          Step #{step.index}
+                        </span>
+                        {step.loopCount > 1 ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-amber-900 dark:bg-amber-900/60 dark:text-amber-200">
+                            Retry #{step.loopCount}
+                          </span>
+                        ) : null}
+                        {step.nodeOutcome ? (
+                          <span className="font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                            outcome: {step.nodeOutcome}
+                          </span>
+                        ) : null}
+                        <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                          +{formatDurationMs(step.durationFromPrevMs)}
+                        </span>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        <span>tx: {step.transactionId || 'n/a'}</span>
+                        <span>{step.timestamp}</span>
+                      </div>
+                    </div>
+
+                    {step.debugLogs.length === 0 ? (
+                      <p className="mt-2 text-[11px] text-slate-500 dark:text-slate-400">
+                        No <code className="font-mono">am-everything</code> debug events correlated
+                        with this step.
+                      </p>
+                    ) : (
+                      <ul className="mt-2.5 space-y-2">
+                        {step.debugLogs.map((log, logIdx) => (
+                          <li
+                            key={`${step.index}-log-${logIdx}`}
+                            className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                          >
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${getLogLevelBadge(log.level)}`}
+                              >
+                                {log.level}
+                              </span>
+                              <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                                {log.source}
+                              </span>
+                              <span className="ml-auto font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                                {log.timestamp}
+                              </span>
+                            </div>
+                            <pre className="mt-1.5 whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-slate-800 dark:text-slate-200">
+                              {log.message}
+                            </pre>
+
+                            {canViewSensitive && log.rawPayload !== undefined ? (
+                              <details className="mt-2">
+                                <summary className="cursor-pointer text-[11px] font-semibold text-blue-700 hover:underline dark:text-blue-300">
+                                  Raw am-everything JSON Payload
+                                </summary>
+                                <pre className="mt-1.5 max-h-60 overflow-auto rounded-md border border-slate-200 bg-slate-950 p-2.5 font-mono text-[11px] text-slate-100 dark:border-slate-800">
+                                  {JSON.stringify(log.rawPayload, null, 2)}
+                                </pre>
+                              </details>
+                            ) : null}
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Node Config JSON */}
+        <div
+          role="tabpanel"
+          aria-labelledby="inspector-tab-config"
+          hidden={activeTab !== 'config'}
+        >
+          <div className="space-y-4">
+            <div>
+              <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                AIC Node Configuration (<code className="font-mono">{nodeDetails.nodeId}</code>)
+              </h3>
+              <pre className="mt-2 max-h-80 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-xs text-slate-100 dark:border-slate-800">
+                {JSON.stringify(
+                  Object.keys(nodeDetails.nodeConfig).length > 0
+                    ? nodeDetails.nodeConfig
+                    : nodeDetails.treeMeta,
+                  null,
+                  2,
+                )}
+              </pre>
+            </div>
+
+            {nodeDetails.pageChildren.length > 0 ? (
+              <div className="space-y-3">
+                <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">
+                  PageNode Child Configurations
+                </h3>
+                {nodeDetails.pageChildren.map((child) => (
+                  <div key={child.id}>
+                    <div className="text-[11px] font-medium text-slate-600 dark:text-slate-400">
+                      {child.displayName} ({child.nodeType} — {child.id})
+                    </div>
+                    <pre className="mt-1 max-h-56 overflow-auto rounded-lg border border-slate-200 bg-slate-950 p-3 font-mono text-xs text-slate-100 dark:border-slate-800">
+                      {JSON.stringify(child.config, null, 2)}
+                    </pre>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Script Source */}
+        <div
+          role="tabpanel"
+          aria-labelledby="inspector-tab-script"
+          hidden={activeTab !== 'script'}
+        >
+          {!nodeDetails.scriptId && nodeDetails.nodeType !== 'ScriptedDecisionNode' ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              This node (<code className="font-mono">{nodeDetails.nodeType}</code>) does not
+              reference an AIC script.
+            </p>
+          ) : !canViewSensitive ? (
+            <div className="flex items-start gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-900/70 dark:bg-amber-950/40 dark:text-amber-100">
+              <Lock className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
+              <div>
+                <h3 className="font-semibold">
+                  Script Source Restricted to IAM Engineers
+                </h3>
+                <p className="mt-1 text-amber-900/90 dark:text-amber-200/90">
+                  Your account has the <strong>Tier-2 Support</strong> role. Proprietary{' '}
+                  <code className="font-mono">ScriptedDecisionNode</code> source code is stripped on
+                  the server and cannot be viewed in this panel.
+                </p>
+              </div>
+            </div>
+          ) : nodeDetails.decodedScript ? (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-slate-800 dark:bg-slate-950/60">
+                <div>
+                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                    {nodeDetails.decodedScript.name}
+                  </span>
+                  {nodeDetails.decodedScript.description ? (
+                    <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                      {nodeDetails.decodedScript.description}
+                    </p>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2 font-mono text-[11px]">
+                  <span className="rounded bg-blue-100 px-2 py-0.5 font-semibold text-blue-800 dark:bg-blue-950 dark:text-blue-200">
+                    {nodeDetails.decodedScript.language}
+                  </span>
+                  <span className="text-slate-500 dark:text-slate-400">
+                    {nodeDetails.decodedScript.id}
+                  </span>
+                </div>
+              </div>
+
+              {nodeDetails.highlightedLines.size > 0 ? (
+                <div className="flex items-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/40 dark:text-rose-200">
+                  <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    Correlated log exception references line{' '}
+                    {Array.from(nodeDetails.highlightedLines).join(', ')}.
+                  </span>
+                </div>
+              ) : null}
+
+              <div className="max-h-96 overflow-auto rounded-lg border border-slate-200 bg-slate-950 font-mono text-xs text-slate-100 dark:border-slate-800">
+                <table className="w-full border-collapse">
+                  <tbody>
+                    {nodeDetails.decodedScript.script.split('\n').map((lineText, idx) => {
+                      const lineNumber = idx + 1;
+                      const isHighlighted = nodeDetails.highlightedLines.has(lineNumber);
+                      return (
+                        <tr
+                          key={lineNumber}
+                          className={
+                            isHighlighted
+                              ? 'bg-rose-950/80 text-rose-100'
+                              : 'hover:bg-slate-900/80'
+                          }
+                        >
+                          <td className="w-11 select-none border-r border-slate-800 px-2.5 py-0.5 text-right text-[11px] text-slate-500">
+                            {lineNumber}
+                          </td>
+                          <td className="whitespace-pre px-3 py-0.5">{lineText || ' '}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Script <code className="font-mono">{nodeDetails.scriptId}</code> was not found in the
+              cached journey bundle. Try clicking <strong>Sync Tree</strong> to refresh from AIC.
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

@@ -1,4 +1,5 @@
 import type { UserRole } from '@/db/schema';
+import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
 import { canViewSensitiveDetails } from '@/lib/auth/rbac';
 import type {
   CorrelatedDebugLog,
@@ -8,8 +9,7 @@ import type {
   JourneyTraceStep,
 } from './provider';
 
-export const AIC_SUCCESS_NODE_ID = '70e691a5-1e33-4ac3-a356-e7b6d60d92e0';
-export const AIC_FAILURE_NODE_ID = 'e301438c-0bd0-429c-ab0c-66126501069a';
+export { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID };
 
 export type RawAicLogEvent = Record<string, unknown>;
 

@@ -1,0 +1,319 @@
+'use client';
+
+import { useState } from 'react';
+import {
+  Activity,
+  AlertTriangle,
+  CheckCircle2,
+  Clock,
+  FlaskConical,
+  Moon,
+  PauseCircle,
+  RefreshCw,
+  Server,
+} from 'lucide-react';
+import { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID } from '@/lib/aic/constants';
+import type { SerializedTenant } from '@/lib/tenants/client-actions';
+import {
+  evaluateTenantSchedule,
+  type TenantScheduleEvaluation,
+} from '@/lib/tenants/schedule';
+
+export interface TenantAsleepBannerState {
+  message: string;
+  httpStatus?: number | null;
+  retryLabel?: string;
+  onRetry?: () => void;
+}
+
+interface TenantSelectorProps {
+  tenants: SerializedTenant[];
+  selectedTenantId: string;
+  onSelectTenant: (tenantId: string) => void;
+  asleepError: TenantAsleepBannerState | null;
+  onDismissAsleepError?: () => void;
+  onSwitchToDemo?: () => void;
+}
+
+interface TestFeedback {
+  status: 'reachable' | 'asleep_or_warming' | 'error';
+  message: string;
+  latencyMs?: number;
+  httpStatus?: number | null;
+}
+
+export function ScheduleStatusBadge({ evaluation }: { evaluation: TenantScheduleEvaluation }) {
+  const styles: Record<TenantScheduleEvaluation['status'], string> = {
+    active:
+      'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300',
+    warming_up:
+      'border-amber-200 bg-amber-50 text-amber-800 dark:border-amber-900/70 dark:bg-amber-950/60 dark:text-amber-300',
+    scheduled_asleep:
+      'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300',
+    paused:
+      'border-rose-200 bg-rose-50 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/60 dark:text-rose-300',
+    unscheduled:
+      'border-blue-200 bg-blue-50 text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-300',
+  };
+
+  const Icon =
+    evaluation.status === 'active'
+      ? CheckCircle2
+      : evaluation.status === 'warming_up'
+        ? Clock
+        : evaluation.status === 'scheduled_asleep'
+          ? Moon
+          : evaluation.status === 'paused'
+            ? PauseCircle
+            : Server;
+
+  return (
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-medium ${styles[evaluation.status]}`}
+      title={evaluation.detail}
+    >
+      <Icon className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{evaluation.label}</span>
+    </span>
+  );
+}
+
+export function TenantSelector({
+  tenants,
+  selectedTenantId,
+  onSelectTenant,
+  asleepError,
+  onDismissAsleepError,
+  onSwitchToDemo,
+}: TenantSelectorProps) {
+  const [testing, setTesting] = useState(false);
+  const [testFeedback, setTestFeedback] = useState<TestFeedback | null>(null);
+
+  const selectedTenant = tenants.find((t) => t.id === selectedTenantId) ?? tenants[0] ?? null;
+  const isDemo = Boolean(selectedTenant?.isDemo || selectedTenant?.id === DEMO_TENANT_ID);
+
+  const scheduleEvaluation: TenantScheduleEvaluation | null = selectedTenant
+    ? isDemo
+      ? selectedTenant.scheduleStatus ?? DEMO_SCHEDULE_STATUS
+      : evaluateTenantSchedule(selectedTenant.schedule, selectedTenant.isActive)
+    : null;
+
+  async function handleTestConnection() {
+    if (!selectedTenant || isDemo) {
+      return;
+    }
+    setTesting(true);
+    setTestFeedback(null);
+    try {
+      const res = await fetch(`/api/tenants/${encodeURIComponent(selectedTenant.id)}/test`, {
+        method: 'POST',
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        reachable?: boolean;
+        status?: 'reachable' | 'asleep_or_warming' | 'error';
+        httpStatus?: number | null;
+        latencyMs?: number;
+        message?: string;
+        error?: string;
+      };
+
+      if (res.status === 502 || res.status === 503) {
+        setTestFeedback({
+          status: 'asleep_or_warming',
+          httpStatus: data.httpStatus ?? res.status,
+          message:
+            data.message ??
+            data.error ??
+            'Tenant appears asleep or warming up (~20 min after spin-up).',
+        });
+        return;
+      }
+
+      if (!res.ok) {
+        setTestFeedback({
+          status: 'error',
+          httpStatus: res.status,
+          message: data.error ?? `Connectivity test failed (HTTP ${res.status}).`,
+        });
+        return;
+      }
+
+      setTestFeedback({
+        status: data.status ?? (data.reachable ? 'reachable' : 'error'),
+        httpStatus: data.httpStatus ?? null,
+        latencyMs: data.latencyMs,
+        message: data.message ?? 'Connectivity check completed.',
+      });
+    } catch {
+      setTestFeedback({
+        status: 'asleep_or_warming',
+        message: 'Network error contacting tenant; it may be asleep or warming up (~20m).',
+      });
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  function handleSelectChange(nextId: string) {
+    setTestFeedback(null);
+    onSelectTenant(nextId);
+  }
+
+  const showAsleepBanner =
+    asleepError !== null ||
+    testFeedback?.status === 'asleep_or_warming' ||
+    (!isDemo &&
+      (scheduleEvaluation?.status === 'scheduled_asleep' ||
+        scheduleEvaluation?.status === 'warming_up'));
+
+  const bannerMessage =
+    asleepError?.message ??
+    (testFeedback?.status === 'asleep_or_warming' ? testFeedback.message : null) ??
+    (scheduleEvaluation?.status === 'warming_up'
+      ? `Tenant is warming up (~20 min window). ${scheduleEvaluation.detail ?? ''}`
+      : scheduleEvaluation?.status === 'scheduled_asleep'
+        ? `Tenant is outside its active schedule (${scheduleEvaluation.detail ?? 'scheduled asleep'}). Requests may return 502/503 until spun up (~20m).`
+        : 'Tenant appears asleep or warming up (~20m).');
+
+  const hasDemoFallback =
+    !isDemo && tenants.some((t) => t.id === DEMO_TENANT_ID || t.isDemo) && onSwitchToDemo;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex min-w-[220px] flex-1 flex-wrap items-center gap-2.5 sm:flex-initial">
+          <label
+            htmlFor="workbench-tenant-select"
+            className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+          >
+            AIC Tenant
+          </label>
+          <select
+            id="workbench-tenant-select"
+            value={selectedTenant?.id ?? ''}
+            onChange={(e) => handleSelectChange(e.target.value)}
+            className="min-h-9 min-w-[220px] rounded-lg border border-slate-300 bg-slate-50 px-3 py-1.5 text-sm font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+          >
+            {tenants.map((tenant) => (
+              <option key={tenant.id} value={tenant.id}>
+                {tenant.name} ({tenant.realm})
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {selectedTenant ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {isDemo ? (
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-violet-200 bg-violet-50 px-2.5 py-0.5 text-xs font-medium text-violet-800 dark:border-violet-900/70 dark:bg-violet-950/60 dark:text-violet-300">
+                <FlaskConical className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Demo Sandbox (Synthetic)</span>
+              </span>
+            ) : scheduleEvaluation ? (
+              <ScheduleStatusBadge evaluation={scheduleEvaluation} />
+            ) : null}
+
+            <span
+              className="hidden font-mono text-xs text-slate-500 dark:text-slate-400 md:inline"
+              title={selectedTenant.fqdn}
+            >
+              {selectedTenant.fqdn}
+            </span>
+          </div>
+        ) : null}
+
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!isDemo && selectedTenant ? (
+            <button
+              type="button"
+              onClick={handleTestConnection}
+              disabled={testing}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <Activity className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>{testing ? 'Testing…' : 'Test Connection'}</span>
+            </button>
+          ) : null}
+
+          {testFeedback && testFeedback.status !== 'asleep_or_warming' ? (
+            <span
+              aria-live="polite"
+              className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium ${
+                testFeedback.status === 'reachable'
+                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300'
+                  : 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+              }`}
+            >
+              <span>
+                {testFeedback.message}
+                {typeof testFeedback.latencyMs === 'number' && testFeedback.status === 'reachable'
+                  ? ` (${testFeedback.latencyMs}ms)`
+                  : ''}
+              </span>
+            </span>
+          ) : null}
+        </div>
+      </div>
+
+      {showAsleepBanner ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-800/80 dark:bg-amber-950/50 dark:text-amber-100"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertTriangle
+              className="mt-0.5 h-4 w-4 shrink-0 text-amber-700 dark:text-amber-300"
+              aria-hidden="true"
+            />
+            <div>
+              <span className="font-semibold">
+                Tenant asleep or warming up (~20m)
+                {asleepError?.httpStatus ? ` (HTTP ${asleepError.httpStatus})` : ''}
+              </span>
+              <p className="mt-0.5 text-amber-900/90 dark:text-amber-200/90">{bannerMessage}</p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (asleepError?.onRetry) {
+                  asleepError.onRetry();
+                } else {
+                  void handleTestConnection();
+                }
+              }}
+              disabled={testing}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-amber-400 bg-white px-2.5 py-1 text-xs font-semibold text-amber-900 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 disabled:opacity-60 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-100 dark:hover:bg-amber-900"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${testing ? 'animate-spin' : ''}`} aria-hidden="true" />
+              <span>{asleepError?.retryLabel ?? 'Retry'}</span>
+            </button>
+
+            {hasDemoFallback ? (
+              <button
+                type="button"
+                onClick={onSwitchToDemo}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg bg-amber-900 px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-amber-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-600 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-amber-300"
+              >
+                <FlaskConical className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Use Demo Sandbox</span>
+              </button>
+            ) : null}
+
+            {asleepError && onDismissAsleepError ? (
+              <button
+                type="button"
+                onClick={onDismissAsleepError}
+                className="rounded-md px-2 py-1 text-xs font-medium text-amber-800 hover:bg-amber-200/60 dark:text-amber-200 dark:hover:bg-amber-900/60"
+              >
+                Dismiss
+              </button>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

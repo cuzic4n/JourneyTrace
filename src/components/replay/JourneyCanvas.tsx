@@ -1,0 +1,420 @@
+'use client';
+
+import '@xyflow/react/dist/style.css';
+
+import { memo, useMemo, useState } from 'react';
+import {
+  Background,
+  BaseEdge,
+  Controls,
+  EdgeLabelRenderer,
+  MiniMap,
+  ReactFlow,
+  ReactFlowProvider,
+  getBezierPath,
+  type EdgeProps,
+  type EdgeTypes,
+  type NodeTypes,
+} from '@xyflow/react';
+import {
+  AlertCircle,
+  ChevronRight,
+  GitBranch,
+  Layers,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react';
+import type { UserRole } from '@/db/schema';
+import type { JourneyBundle } from '@/lib/aic/journeys';
+import {
+  buildReactFlowGraph,
+  type JourneyFlowEdge,
+  type JourneyFlowNode,
+  type JourneyNodeData,
+} from '@/lib/graph/builder';
+import type { JourneyTrace } from '@/lib/logs/provider';
+import { InnerTreeNavigationContext, JourneyNodeCard } from './JourneyNodeCard';
+
+interface JourneyCanvasProps {
+  journey: JourneyBundle | null;
+  trace: JourneyTrace | null;
+  activeStepIndex: number | null;
+  selectedNodeId: string | null;
+  subTreePath?: string[];
+  userRole: UserRole;
+  isDemo: boolean;
+  loadingJourney: boolean;
+  journeyError: string | null;
+  syncingTree: boolean;
+  onSelectNode: (nodeId: string, activeBundle: JourneyBundle) => void;
+  onActiveBundleChange?: (activeBundle: JourneyBundle) => void;
+  onSubTreePathChange?: (nextPath: string[], activeBundle: JourneyBundle) => void;
+  onSyncTree?: (treeName: string) => void;
+  onRetryJourney?: () => void;
+}
+
+const JourneyEdgeComponent = memo(function JourneyEdgeComponent({
+  id,
+  sourceX,
+  sourceY,
+  targetX,
+  targetY,
+  sourcePosition,
+  targetPosition,
+  label,
+  style,
+  markerEnd,
+  labelStyle,
+  labelBgStyle,
+  data,
+}: EdgeProps<JourneyFlowEdge>) {
+  const isSelfLoop = Boolean(data?.isSelfLoop);
+  const parallelIndex = data?.parallelIndex ?? 0;
+  const parallelTotal = data?.parallelTotal ?? 1;
+
+  let edgePath: string;
+  let labelX: number;
+  let labelY: number;
+
+  if (isSelfLoop) {
+    // Draw a crisp overhead loop arc above the node so self-retries (e.g. PollingWaitNode) are readable
+    const arcHeight = 82;
+    const startX = sourceX;
+    const startY = sourceY - 12;
+    const endX = targetX;
+    const endY = targetY - 12;
+    const midX = (startX + endX) / 2;
+    edgePath = `M ${startX} ${startY} C ${startX + 45} ${startY - arcHeight}, ${endX - 45} ${endY - arcHeight}, ${endX} ${endY}`;
+    labelX = midX;
+    labelY = Math.min(startY, endY) - arcHeight * 0.72;
+  } else if (parallelTotal > 1) {
+    const offset = (parallelIndex - (parallelTotal - 1) / 2) * 44;
+    const midX = (sourceX + targetX) / 2;
+    const midY = (sourceY + targetY) / 2 + offset;
+    edgePath = `M ${sourceX} ${sourceY} Q ${midX} ${midY} ${targetX} ${targetY}`;
+    labelX = midX;
+    labelY = (sourceY + 2 * midY + targetY) / 4;
+  } else {
+    const [bezierPath, bx, by] = getBezierPath({
+      sourceX,
+      sourceY,
+      sourcePosition,
+      targetX,
+      targetY,
+      targetPosition,
+    });
+    edgePath = bezierPath;
+    labelX = bx;
+    labelY = by;
+  }
+
+  const labelStr = typeof label === 'string' && label.length > 0 ? label : null;
+
+  return (
+    <>
+      <BaseEdge id={id} path={edgePath} markerEnd={markerEnd} style={style} />
+      {labelStr ? (
+        <EdgeLabelRenderer>
+          <div
+            style={{
+              position: 'absolute',
+              transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
+              pointerEvents: 'none',
+              backgroundColor:
+                typeof labelBgStyle?.fill === 'string' ? labelBgStyle.fill : '#1e293b',
+              opacity:
+                typeof labelBgStyle?.fillOpacity === 'number' ? labelBgStyle.fillOpacity : 0.92,
+              color: typeof labelStyle?.fill === 'string' ? labelStyle.fill : '#f8fafc',
+              fontSize: 11,
+              fontWeight: labelStyle?.fontWeight ?? 600,
+            }}
+            className="nodrag nopan rounded-md border border-white/15 px-2 py-0.5 font-mono shadow-xs"
+          >
+            {labelStr}
+          </div>
+        </EdgeLabelRenderer>
+      ) : null}
+    </>
+  );
+});
+
+const NODE_TYPES: NodeTypes = {
+  journeyNode: JourneyNodeCard,
+};
+
+const EDGE_TYPES: EdgeTypes = {
+  journeyEdge: JourneyEdgeComponent,
+};
+
+const FIT_VIEW_OPTIONS = { padding: 0.18, maxZoom: 1.15 };
+
+function miniMapNodeColor(node: JourneyFlowNode): string {
+  const data = node.data as JourneyNodeData | undefined;
+  switch (data?.visualState) {
+    case 'active':
+      return '#2563eb';
+    case 'failed':
+      return '#e11d48';
+    case 'retried':
+      return '#f59e0b';
+    case 'completed':
+      return '#10b981';
+    default:
+      return '#94a3b8';
+  }
+}
+
+export function JourneyCanvas({
+  journey,
+  trace,
+  activeStepIndex,
+  selectedNodeId,
+  subTreePath,
+  userRole,
+  isDemo,
+  loadingJourney,
+  journeyError,
+  syncingTree,
+  onSelectNode,
+  onActiveBundleChange,
+  onSubTreePathChange,
+  onSyncTree,
+  onRetryJourney,
+}: JourneyCanvasProps) {
+  const [stackState, setStackState] = useState<{ rootKey: string; path: string[] }>({
+    rootKey: '',
+    path: [],
+  });
+
+  const activeSubPath = useMemo(() => {
+    if (!journey) return [];
+    if (subTreePath !== undefined) return subTreePath;
+    return stackState.rootKey === journey.treeName ? stackState.path : [];
+  }, [journey, subTreePath, stackState]);
+
+  const { breadcrumbs, currentBundle } = useMemo(() => {
+    if (!journey) {
+      return { breadcrumbs: [] as JourneyBundle[], currentBundle: null as JourneyBundle | null };
+    }
+    const chain: JourneyBundle[] = [journey];
+    let cursor = journey;
+    for (const nextName of activeSubPath) {
+      const next = cursor.nestedTrees?.[nextName];
+      if (!next) {
+        break;
+      }
+      chain.push(next);
+      cursor = next;
+    }
+    return { breadcrumbs: chain, currentBundle: cursor };
+  }, [journey, activeSubPath]);
+
+  const { nodes, edges } = useMemo(() => {
+    if (!currentBundle) {
+      return { nodes: [] as JourneyFlowNode[], edges: [] as JourneyFlowEdge[] };
+    }
+    const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex);
+    if (!selectedNodeId) {
+      return built;
+    }
+    return {
+      nodes: built.nodes.map((n) => ({
+        ...n,
+        selected: n.id === selectedNodeId,
+      })),
+      edges: built.edges,
+    };
+  }, [currentBundle, trace, activeStepIndex, selectedNodeId]);
+
+  function handleOpenInnerTree(treeName: string) {
+    if (!journey || !currentBundle?.nestedTrees?.[treeName]) {
+      return;
+    }
+    const nextBundle = currentBundle.nestedTrees[treeName];
+    const nextPath = [...activeSubPath, treeName];
+    if (subTreePath === undefined) {
+      setStackState({ rootKey: journey.treeName, path: nextPath });
+    }
+    onSubTreePathChange?.(nextPath, nextBundle);
+    onActiveBundleChange?.(nextBundle);
+  }
+
+  function handleNavigateBreadcrumb(depthIndex: number) {
+    if (!journey) return;
+    const targetBundle = breadcrumbs[depthIndex] ?? journey;
+    const nextPath = activeSubPath.slice(0, depthIndex);
+    if (subTreePath === undefined) {
+      setStackState({ rootKey: journey.treeName, path: nextPath });
+    }
+    onSubTreePathChange?.(nextPath, targetBundle);
+    onActiveBundleChange?.(targetBundle);
+  }
+
+  if (loadingJourney && !currentBundle) {
+    return (
+      <div className="flex h-[500px] items-center justify-center rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center gap-2.5 text-sm text-slate-600 dark:text-slate-300">
+          <Loader2 className="h-5 w-5 animate-spin text-blue-600" aria-hidden="true" />
+          <span>Loading PingOne AIC journey layout &amp; node configs…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (journeyError && !currentBundle) {
+    return (
+      <div className="flex h-[500px] items-center justify-center rounded-xl border border-rose-200 bg-rose-50/60 p-6 dark:border-rose-900/70 dark:bg-rose-950/30">
+        <div className="max-w-md space-y-3 text-center">
+          <AlertCircle className="mx-auto h-7 w-7 text-rose-600 dark:text-rose-400" aria-hidden="true" />
+          <h3 className="text-sm font-semibold text-rose-950 dark:text-rose-100">
+            Unable to Load Journey Tree
+          </h3>
+          <p className="text-xs text-rose-800 dark:text-rose-200">{journeyError}</p>
+          {onRetryJourney ? (
+            <button
+              type="button"
+              onClick={onRetryJourney}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-700 px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-rose-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rose-600"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Retry</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+    );
+  }
+
+  if (!currentBundle) {
+    return (
+      <div className="flex h-[500px] items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white/80 p-8 text-center dark:border-slate-800 dark:bg-slate-900/60">
+        <div className="max-w-md space-y-2.5">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/70 dark:text-blue-300">
+            <Layers className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Select an Authentication Run to Replay
+          </h3>
+          <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+            Search by username, email, <code className="font-mono">trackingId</code>, or{' '}
+            <code className="font-mono">transactionId</code> in the left panel, then click any run
+            to render the exact PingOne AIC journey layout with step-by-step trace highlighting.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-label={`Journey canvas for ${currentBundle.treeName}`}
+      className="flex flex-col overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900"
+    >
+      {/* Top breadcrumb + sync + legend bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50/90 px-4 py-2.5 dark:border-slate-800 dark:bg-slate-950/70">
+        <nav aria-label="Journey tree breadcrumb" className="flex flex-wrap items-center gap-1 text-xs">
+          <GitBranch className="mr-1 h-3.5 w-3.5 text-slate-500 dark:text-slate-400" aria-hidden="true" />
+          {breadcrumbs.map((crumb, idx) => {
+            const isCurrent = idx === breadcrumbs.length - 1;
+            return (
+              <div key={`${crumb.treeName}-${idx}`} className="flex items-center gap-1">
+                {idx > 0 ? (
+                  <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+                ) : null}
+                <button
+                  type="button"
+                  onClick={() => handleNavigateBreadcrumb(idx)}
+                  aria-current={isCurrent ? 'page' : undefined}
+                  className={`rounded-md px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                    isCurrent
+                      ? 'bg-blue-100 font-semibold text-blue-900 dark:bg-blue-950/70 dark:text-blue-200'
+                      : 'text-slate-600 hover:bg-slate-200/70 hover:text-slate-900 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                  }`}
+                >
+                  {crumb.treeName}
+                </button>
+              </div>
+            );
+          })}
+
+          <span className="ml-2 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
+            rev {currentBundle.rev} • {currentBundle.realm}
+          </span>
+        </nav>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Compact visual legend */}
+          <div
+            aria-label="Node state legend"
+            className="hidden flex-wrap items-center gap-2.5 text-[11px] text-slate-600 dark:text-slate-400 md:flex"
+          >
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" aria-hidden="true" />
+              Completed
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden="true" />
+              Retried
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-rose-500" aria-hidden="true" />
+              Failed
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-blue-600" aria-hidden="true" />
+              Active
+            </span>
+          </div>
+
+          {userRole === 'iam_engineer' && !isDemo && onSyncTree ? (
+            <button
+              type="button"
+              onClick={() => onSyncTree(journey?.treeName ?? currentBundle.treeName)}
+              disabled={syncingTree}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 ${syncingTree ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>{syncingTree ? 'Syncing…' : 'Sync Tree'}</span>
+            </button>
+          ) : null}
+        </div>
+      </div>
+
+      {/* React Flow Viewport */}
+      <div className="relative h-[500px] w-full bg-slate-50 dark:bg-slate-950 lg:h-[540px]">
+        <InnerTreeNavigationContext.Provider value={handleOpenInnerTree}>
+          <ReactFlowProvider>
+            <ReactFlow<JourneyFlowNode, JourneyFlowEdge>
+              key={`${currentBundle.treeName}:${currentBundle.rev}`}
+              nodes={nodes}
+              edges={edges}
+              nodeTypes={NODE_TYPES}
+              edgeTypes={EDGE_TYPES}
+              nodesDraggable={false}
+              nodesConnectable={false}
+              elementsSelectable={true}
+              fitView={true}
+              fitViewOptions={FIT_VIEW_OPTIONS}
+              minZoom={0.2}
+              maxZoom={2}
+              onNodeClick={(_event, node) => onSelectNode(node.id, currentBundle)}
+              proOptions={{ hideAttribution: false }}
+            >
+              <Background gap={20} size={1} color="#94a3b8" className="opacity-35" />
+              <Controls showInteractive={false} />
+              <MiniMap<JourneyFlowNode>
+                pannable={true}
+                zoomable={true}
+                nodeColor={miniMapNodeColor}
+                className="!rounded-lg !border !border-slate-300 !bg-white/90 dark:!border-slate-700 dark:!bg-slate-900/90"
+              />
+            </ReactFlow>
+          </ReactFlowProvider>
+        </InnerTreeNavigationContext.Provider>
+      </div>
+    </section>
+  );
+}

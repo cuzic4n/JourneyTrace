@@ -3,12 +3,13 @@ import type { UserSnapshot } from '@/lib/aic/users';
 import {
   AIC_FAILURE_NODE_ID,
   AIC_SUCCESS_NODE_ID,
-  type RawAicLogEvent,
-} from '@/lib/logs/correlator';
+  DEMO_SCHEDULE_STATUS,
+  DEMO_TENANT_ID,
+} from '@/lib/aic/constants';
+import type { RawAicLogEvent } from '@/lib/logs/correlator';
 import type { SafeTenant } from '@/lib/tenants/repository';
-import type { TenantScheduleEvaluation } from '@/lib/tenants/schedule';
 
-export const DEMO_TENANT_ID = 'demo-sandbox';
+export { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID };
 export const COMPLEX_LOGIN_TREE_NAME = 'ComplexLoginJourney';
 export const MFA_CHOOSER_TREE_NAME = 'MFA_Chooser_SubTree';
 
@@ -30,12 +31,6 @@ export const DEMO_SAFE_TENANT: SafeTenant = {
   createdAt: new Date('2026-12-07T00:00:00.000Z'),
   updatedAt: new Date('2026-12-07T00:00:00.000Z'),
   isDemo: true,
-};
-
-export const DEMO_SCHEDULE_STATUS: TenantScheduleEvaluation = {
-  status: 'active',
-  label: 'Synthetic Demo',
-  detail: 'Offline synthetic fixture dataset (read-only)',
 };
 
 export const DEMO_ALICE_USER = {

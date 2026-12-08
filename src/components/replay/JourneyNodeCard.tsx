@@ -1,0 +1,309 @@
+'use client';
+
+import { createContext, memo, useContext } from 'react';
+import { Handle, Position, type NodeProps } from '@xyflow/react';
+import {
+  AlertOctagon,
+  BellRing,
+  CheckCircle2,
+  Code2,
+  Database,
+  Fingerprint,
+  FolderTree,
+  GitBranch,
+  KeyRound,
+  Layers,
+  Play,
+  RefreshCw,
+  ShieldQuestion,
+  Timer,
+  XCircle,
+} from 'lucide-react';
+import type { JourneyFlowNode, NodeVisualState } from '@/lib/graph/builder';
+
+export const InnerTreeNavigationContext = createContext<((treeName: string) => void) | null>(null);
+
+function formatDurationDelta(ms: number): string {
+  if (ms < 1000) {
+    return `+${Math.round(ms)}ms`;
+  }
+  return `+${(ms / 1000).toFixed(1)}s`;
+}
+
+function getNodeIcon(nodeType: string) {
+  switch (nodeType) {
+    case 'PageNode':
+      return Layers;
+    case 'ScriptedDecisionNode':
+      return Code2;
+    case 'DataStoreDecisionNode':
+      return Database;
+    case 'InnerTreeEvaluatorNode':
+      return GitBranch;
+    case 'ChoiceCollectorNode':
+      return ShieldQuestion;
+    case 'WebAuthnAuthenticationNode':
+    case 'WebAuthnRegistrationNode':
+      return Fingerprint;
+    case 'PushSenderNode':
+      return BellRing;
+    case 'PollingWaitNode':
+      return Timer;
+    case 'OathTokenVerifierNode':
+    case 'OathRegistrationNode':
+      return KeyRound;
+    default:
+      return FolderTree;
+  }
+}
+
+const STATE_CONTAINER_STYLES: Record<NodeVisualState, string> = {
+  active:
+    'border-blue-600 bg-blue-50/95 ring-4 ring-blue-500/25 shadow-lg dark:border-blue-400 dark:bg-slate-900 dark:ring-blue-400/25',
+  completed:
+    'border-emerald-500 bg-emerald-50/85 shadow-sm dark:border-emerald-500/80 dark:bg-emerald-950/35',
+  retried:
+    'border-amber-500 bg-amber-50/90 shadow-sm dark:border-amber-500/80 dark:bg-amber-950/35',
+  failed:
+    'border-rose-500 bg-rose-50/90 shadow-sm dark:border-rose-500/85 dark:bg-rose-950/45',
+  untraversed:
+    'border-slate-300 bg-white/95 opacity-75 hover:opacity-100 dark:border-slate-700 dark:bg-slate-900/90',
+};
+
+const STATIC_STATE_STYLES: Record<'start' | 'success' | 'failure', Record<NodeVisualState, string>> = {
+  start: {
+    active: 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-500/30',
+    completed: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
+    retried: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
+    failed: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
+    untraversed:
+      'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
+  },
+  success: {
+    active: 'border-blue-600 bg-emerald-600 text-white ring-4 ring-blue-500/35',
+    completed: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
+    retried: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
+    failed: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
+    untraversed:
+      'border-emerald-300 bg-emerald-50 text-emerald-800 opacity-75 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
+  },
+  failure: {
+    active: 'border-blue-500 bg-rose-600 text-white ring-4 ring-rose-500/35',
+    completed: 'border-rose-600 bg-rose-600 text-white shadow-md',
+    retried: 'border-rose-600 bg-rose-600 text-white shadow-md',
+    failed: 'border-rose-600 bg-rose-600 text-white shadow-md',
+    untraversed:
+      'border-rose-300 bg-rose-50 text-rose-800 opacity-75 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300',
+  },
+};
+
+export const JourneyNodeCard = memo(function JourneyNodeCard({
+  data,
+  selected,
+}: NodeProps<JourneyFlowNode>) {
+  const openInnerTree = useContext(InnerTreeNavigationContext);
+
+  if (data.isStatic && data.staticKind) {
+    const pillStyle = STATIC_STATE_STYLES[data.staticKind][data.visualState];
+    const StaticIcon =
+      data.staticKind === 'start'
+        ? Play
+        : data.staticKind === 'success'
+          ? CheckCircle2
+          : XCircle;
+
+    return (
+      <div
+        className={`relative flex min-w-[132px] items-center justify-center gap-2 rounded-full border-2 px-4 py-2 text-xs font-semibold transition-all ${pillStyle} ${
+          selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
+        }`}
+      >
+        {data.staticKind !== 'start' ? (
+          <Handle
+            type="target"
+            position={Position.Left}
+            className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
+          />
+        ) : null}
+
+        <StaticIcon className="h-4 w-4 shrink-0" aria-hidden="true" />
+        <span>{data.displayName}</span>
+
+        {data.stepNumbers.length > 0 ? (
+          <span className="rounded-full bg-black/20 px-1.5 py-0.5 text-[10px] font-bold">
+            #{data.stepNumbers.join(', #')}
+          </span>
+        ) : null}
+
+        {data.staticKind === 'start' ? (
+          <Handle
+            type="source"
+            position={Position.Right}
+            className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
+          />
+        ) : null}
+      </div>
+    );
+  }
+
+  const NodeIcon = getNodeIcon(data.nodeType);
+  const containerClass =
+    data.visualState === 'active' && data.hasFailure
+      ? 'border-rose-600 bg-rose-50/95 ring-4 ring-blue-500/35 shadow-lg dark:border-rose-400 dark:bg-rose-950/60 dark:ring-blue-400/30'
+      : STATE_CONTAINER_STYLES[data.visualState];
+
+  return (
+    <div
+      className={`relative w-[252px] rounded-xl border-2 p-3 text-left transition-all ${containerClass} ${
+        selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
+      }`}
+    >
+      <Handle
+        type="target"
+        position={Position.Left}
+        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
+      />
+
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2">
+          <div
+            className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
+              data.hasFailure
+                ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/70 dark:text-rose-200'
+                : data.visualState === 'active'
+                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/70 dark:text-blue-200'
+                  : data.visualState === 'retried'
+                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200'
+                    : data.visualState === 'completed'
+                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-200'
+                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+            }`}
+          >
+            <NodeIcon className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <div className="truncate text-xs font-semibold text-slate-900 dark:text-slate-100">
+              {data.displayName}
+            </div>
+            <div className="truncate font-mono text-[10px] text-slate-500 dark:text-slate-400">
+              {data.nodeType}
+            </div>
+          </div>
+        </div>
+
+        {data.hasFailure ? (
+          <AlertOctagon
+            className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
+            aria-label="Node failed"
+          />
+        ) : null}
+      </div>
+
+      {/* Step / loop / duration badges */}
+      {data.stepNumbers.length > 0 || data.durationMs !== null || data.lastOutcome ? (
+        <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+          {data.stepNumbers.length > 0 ? (
+            <span
+              className={`inline-flex items-center rounded-md px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+                data.visualState === 'active'
+                  ? 'bg-blue-600 text-white'
+                  : data.hasFailure
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+              }`}
+            >
+              {data.stepNumbers.map((n) => `#${n}`).join(', ')}
+            </span>
+          ) : null}
+
+          {data.loopCount > 1 ? (
+            <span className="inline-flex items-center gap-0.5 rounded-md border border-amber-300 bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900 dark:border-amber-700 dark:bg-amber-900/60 dark:text-amber-200">
+              <RefreshCw className="h-2.5 w-2.5" aria-hidden="true" />
+              <span>×{data.loopCount}</span>
+            </span>
+          ) : null}
+
+          {data.durationMs !== null ? (
+            <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              {formatDurationDelta(data.durationMs)}
+            </span>
+          ) : null}
+
+          {data.lastOutcome ? (
+            <span
+              className={`ml-auto max-w-[115px] truncate rounded-md px-1.5 py-0.5 font-mono text-[10px] font-semibold ${
+                data.hasFailure
+                  ? 'bg-rose-100 text-rose-800 dark:bg-rose-900/70 dark:text-rose-200'
+                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-900/70 dark:text-emerald-200'
+              }`}
+              title={`Outcome: ${data.lastOutcome}`}
+            >
+              {data.lastOutcome}
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
+      {/* PageNode children */}
+      {data.pageChildren.length > 0 ? (
+        <div className="mt-2.5 space-y-1 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+          <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+            Page Collectors ({data.pageChildren.length})
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {data.pageChildren.map((child) => (
+              <span
+                key={child.id}
+                className="inline-flex max-w-full items-center truncate rounded-md border border-slate-200 bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+                title={`${child.displayName} (${child.nodeType})`}
+              >
+                {child.nodeType}
+              </span>
+            ))}
+          </div>
+        </div>
+      ) : null}
+
+      {/* InnerTreeEvaluatorNode drill-down */}
+      {data.innerTreeName ? (
+        <div className="mt-2.5 space-y-1.5 border-t border-slate-200/80 pt-2 dark:border-slate-800">
+          <div className="flex items-center justify-between gap-2 text-[10px]">
+            <span className="truncate font-mono font-medium text-slate-600 dark:text-slate-300">
+              {data.innerTreeName}
+            </span>
+            {data.nestedStepNumbers.length > 0 ? (
+              <span className="shrink-0 rounded bg-blue-100 px-1.5 py-0.5 font-mono font-semibold text-blue-800 dark:bg-blue-900/60 dark:text-blue-200">
+                #{data.nestedStepNumbers.join(', #')}
+              </span>
+            ) : null}
+          </div>
+
+          {data.hasNestedTree && openInnerTree ? (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                openInnerTree(data.innerTreeName!);
+              }}
+              className="nodrag nopan inline-flex min-h-7 w-full items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70"
+            >
+              <GitBranch className="h-3 w-3" aria-hidden="true" />
+              <span>Open Inner Tree</span>
+            </button>
+          ) : (
+            <span className="block text-[10px] italic text-slate-400 dark:text-slate-500">
+              Sub-tree definition not cached
+            </span>
+          )}
+        </div>
+      ) : null}
+
+      <Handle
+        type="source"
+        position={Position.Right}
+        className="!h-2.5 !w-2.5 !border-2 !border-white !bg-slate-500 dark:!border-slate-900"
+      />
+    </div>
+  );
+});
