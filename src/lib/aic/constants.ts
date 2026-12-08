@@ -10,3 +10,17 @@ export const DEMO_SCHEDULE_STATUS: TenantScheduleEvaluation = {
   label: 'Synthetic Demo',
   detail: 'Offline synthetic fixture dataset (read-only)',
 };
+
+const HIDDEN_AIC_INTERNAL_TREE_RE = /^FR[A-Za-z0-9]+Internal$/i;
+
+/**
+ * Returns true for PingOne AIC platform-internal hidden trees (such as
+ * `FRServiceAccountInternal`) that are not readable via the realm trees API.
+ */
+export function isHiddenAicInternalTree(treeName: string | null | undefined): boolean {
+  const trimmed = treeName?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  return HIDDEN_AIC_INTERNAL_TREE_RE.test(trimmed);
+}

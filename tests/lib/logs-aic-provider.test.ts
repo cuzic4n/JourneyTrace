@@ -647,4 +647,55 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
       '/payload/transactionId sw "82b7250a-423a-4667-b626-25f1d07fc973-request-2"',
     ]);
   });
+
+  it('hides platform-internal trees such as FRServiceAccountInternal from default searchRuns results', async () => {
+    const tenant = await makeTenant();
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-08T21:55:18.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-internal-1',
+                  trackingIds: ['trk-internal-1'],
+                  principal: 'b9bee807-1030-4360-9d09-2a7976cf3474',
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'FRServiceAccountInternal' } }],
+                },
+              },
+              {
+                timestamp: '2026-12-08T21:54:00.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-user-1',
+                  trackingIds: ['trk-user-1'],
+                  principal: 'admin@hertz.com',
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Unexpected endpoint', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const runs = await provider.searchRuns({
+      query: '',
+      beginTime: '2026-12-08T21:00:00.000Z',
+      endTime: '2026-12-08T22:00:00.000Z',
+    });
+
+    expect(runs).toHaveLength(1);
+    expect(runs[0].treeName).toBe('OrgLogin_EmailDomain');
+  });
 });

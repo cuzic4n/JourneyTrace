@@ -1,3 +1,4 @@
+import { isHiddenAicInternalTree } from '@/lib/aic/constants';
 import { AicApiError, assertSafePathSegment } from '@/lib/aic/errors';
 import { aicFetch } from '@/lib/aic/http';
 import { escapeCrestFilterValue, resolveUser } from '@/lib/aic/users';
@@ -238,6 +239,7 @@ export class AicLogProvider implements LogProvider {
     const effectiveLimit = params.limit && params.limit > 0 ? params.limit : isUnfilteredRecent ? 50 : undefined;
 
     const treeFilter = params.treeName?.trim();
+    const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
     const allAuthEvents: RawAicLogEvent[] = [];
 
     for (const chunk of orderedChunks) {
@@ -251,6 +253,9 @@ export class AicLogProvider implements LogProvider {
       allAuthEvents.push(...events);
       if (isUnfilteredRecent && effectiveLimit) {
         let candidateRuns = summarizeRunsFromAuthEvents(allAuthEvents);
+        if (!allowHiddenInternal) {
+          candidateRuns = candidateRuns.filter((run) => !isHiddenAicInternalTree(run.treeName));
+        }
         if (treeFilter) {
           candidateRuns = candidateRuns.filter((run) => run.treeName === treeFilter);
         }
@@ -261,6 +266,9 @@ export class AicLogProvider implements LogProvider {
     }
 
     let runs = summarizeRunsFromAuthEvents(allAuthEvents);
+    if (!allowHiddenInternal) {
+      runs = runs.filter((run) => !isHiddenAicInternalTree(run.treeName));
+    }
 
     if (treeFilter) {
       runs = runs.filter((run) => run.treeName === treeFilter);

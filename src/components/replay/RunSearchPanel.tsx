@@ -15,6 +15,7 @@ import {
   UserCheck,
   XCircle,
 } from 'lucide-react';
+import { isHiddenAicInternalTree } from '@/lib/aic/constants';
 import {
   MAX_LOG_WINDOW_MS,
   TIME_WINDOW_PRESET_LABELS,
@@ -134,10 +135,12 @@ export function RunSearchPanel({
   const [validationError, setValidationError] = useState<string | null>(null);
   const [showSystemRuns, setShowSystemRuns] = useState(false);
 
-  const journeyRuns = runs.filter((r) => !isNonJourneyRun(r));
-  const systemRuns = runs.filter(isNonJourneyRun);
+  const displayableRuns = runs.filter((r) => !isHiddenAicInternalTree(r.treeName));
+  const journeyRuns = displayableRuns.filter((r) => !isNonJourneyRun(r));
+  const systemRuns = displayableRuns.filter(isNonJourneyRun);
   const hasMixedRuns = journeyRuns.length > 0 && systemRuns.length > 0;
-  const visibleRuns = showSystemRuns || journeyRuns.length === 0 ? runs : journeyRuns;
+  const visibleRuns =
+    showSystemRuns || journeyRuns.length === 0 ? displayableRuns : journeyRuns;
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -410,7 +413,7 @@ export function RunSearchPanel({
       </div>
 
       <div className="flex-1 overflow-y-auto p-3">
-        {runs.length === 0 ? (
+        {displayableRuns.length === 0 ? (
           <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/70 p-4 text-center text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-950/40 dark:text-slate-400">
             {searching ? (
               <div className="flex items-center justify-center gap-2 text-blue-700 dark:text-blue-300">
@@ -452,8 +455,8 @@ export function RunSearchPanel({
           <div className="space-y-2">
             <div className="flex items-center justify-between gap-2 px-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
               <span>
-                {visibleRuns.length === runs.length
-                  ? `${runs.length} run${runs.length === 1 ? '' : 's'} found`
+                {visibleRuns.length === displayableRuns.length
+                  ? `${displayableRuns.length} run${displayableRuns.length === 1 ? '' : 's'} found`
                   : `${journeyRuns.length} journey${journeyRuns.length === 1 ? '' : 's'}`}
               </span>
               <div className="flex items-center gap-2">

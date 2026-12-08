@@ -30,13 +30,26 @@ const RUN_B: JourneyRunSummary = {
   transactionIds: ['tx-b'],
 };
 
+const HIDDEN_INTERNAL_RUN: JourneyRunSummary = {
+  trackingId: '75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-406902',
+  treeName: 'FRServiceAccountInternal',
+  principal: 'b9bee807-1030-4360-9d09-2a7976cf3474',
+  startTime: '2026-12-08T21:55:18.000Z',
+  endTime: '2026-12-08T21:55:19.000Z',
+  durationMs: 120,
+  status: 'success',
+  lastNodeId: 'success',
+  lastNodeDisplayName: 'Success',
+  transactionIds: ['tx-internal'],
+};
+
 describe('run tracking ID sync UI', () => {
   it('renders full trackingIds on RunSearchPanel and distinguishes Viewing vs Loading runs', () => {
     const idleHtml = renderToStaticMarkup(
       <RunSearchPanel
         tenantName="openam-chico"
         isDemo={false}
-        runs={[RUN_A, RUN_B]}
+        runs={[HIDDEN_INTERNAL_RUN, RUN_A, RUN_B]}
         selectedTrackingId={RUN_A.trackingId}
         loadedTrackingId={RUN_A.trackingId}
         loadingRun={false}
@@ -47,6 +60,9 @@ describe('run tracking ID sync UI', () => {
         onSelectRun={vi.fn()}
       />,
     );
+
+    expect(idleHtml).not.toContain('FRServiceAccountInternal');
+    expect(idleHtml).toContain('2 runs found');
 
     expect(idleHtml).toContain('User, Email, or Transaction ID');
     expect(idleHtml).not.toContain('value="trackingId"');
