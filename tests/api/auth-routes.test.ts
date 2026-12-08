@@ -435,5 +435,51 @@ describe('auth API routes', () => {
       });
       expect(body.invites[0]).not.toHaveProperty('tokenHash');
     });
+
+    it('returns 409 USER_ALREADY_EXISTS (unwrapping DrizzleQueryError.cause) when accepting a second invite for an existing email', async () => {
+      const [admin] = await fakeDbBundle.db
+        .insert(users)
+        .values({
+          email: 'admin@example.com',
+          name: 'Admin',
+          passwordHash: 'scrypt:salt:hash',
+          role: 'iam_engineer',
+        })
+        .returning();
+
+      const firstInvite = await createInvite({
+        email: 'duplicate@example.com',
+        role: 'tier2_support',
+        invitedBy: admin.id,
+      });
+      const secondInvite = await createInvite({
+        email: 'duplicate@example.com',
+        role: 'iam_engineer',
+        invitedBy: admin.id,
+      });
+
+      const firstRes = await acceptInvitePost(
+        makeJsonRequest('http://localhost:3000/api/auth/accept-invite', 'POST', {
+          token: firstInvite.token,
+          name: 'First User',
+          password: 'ValidPassword123!',
+        }),
+      );
+      expect(firstRes.status).toBe(201);
+
+      const secondRes = await acceptInvitePost(
+        makeJsonRequest('http://localhost:3000/api/auth/accept-invite', 'POST', {
+          token: secondInvite.token,
+          name: 'Second User',
+          password: 'ValidPassword123!',
+        }),
+      );
+
+      expect(secondRes.status).toBe(409);
+      expect(await secondRes.json()).toMatchObject({
+        code: 'USER_ALREADY_EXISTS',
+      });
+      expect(fakeDbBundle.state.users).toHaveLength(2);
+    });
   });
 });

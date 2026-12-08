@@ -33,12 +33,14 @@ export function hashInviteToken(token: string): string {
 }
 
 function isPgUniqueViolation(err: unknown): boolean {
-  return (
-    typeof err === 'object' &&
-    err !== null &&
-    'code' in err &&
-    (err as { code?: string }).code === '23505'
-  );
+  let current: unknown = err;
+  for (let depth = 0; depth < 6 && typeof current === 'object' && current !== null; depth++) {
+    if ('code' in current && (current as { code?: unknown }).code === '23505') {
+      return true;
+    }
+    current = 'cause' in current ? (current as { cause?: unknown }).cause : null;
+  }
+  return false;
 }
 
 /** Creates an invite record storing only the SHA-256 token hash and returns the raw token once. */
