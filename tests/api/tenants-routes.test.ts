@@ -443,16 +443,33 @@ describe('tenants API routes', () => {
     const { tenant: defaultTenant } = await defaultCreateRes.json();
     expect(defaultTenant.logSources).toEqual(['am-everything', 'idm-everything']);
 
-    // Custom subset + narrow sub-source via PATCH
+    // Custom subset + all-21 catalog sources via PATCH
     const patchRes = await tenantPatch(
       makeJsonRequest(`http://localhost:3000/api/tenants/${defaultTenant.id}`, 'PATCH', {
-        logSources: ['idm-everything', 'idm-activity', 'idm-everything'],
+        logSources: [
+          'idm-everything',
+          'idm-recon',
+          'iga-api',
+          'environment-access',
+          'jas',
+          'ws-everything',
+          'am-config',
+          'idm-everything',
+        ],
       }),
       { params: Promise.resolve({ id: defaultTenant.id }) },
     );
     expect(patchRes.status).toBe(200);
     const patchedBody = await patchRes.json();
-    expect(patchedBody.tenant.logSources).toEqual(['idm-everything', 'idm-activity']);
+    expect(patchedBody.tenant.logSources).toEqual([
+      'idm-everything',
+      'idm-recon',
+      'iga-api',
+      'environment-access',
+      'jas',
+      'ws-everything',
+      'am-config',
+    ]);
 
     // Empty array preserved (not reverted to defaults)
     const emptyPatchRes = await tenantPatch(

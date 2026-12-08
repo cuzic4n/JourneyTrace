@@ -439,6 +439,44 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     expect(queriedSources).toEqual(['am-authentication']);
     expect(stepsOnlyTrace.queriedDebugSources).toEqual([]);
     expect(stepsOnlyTrace.steps[0].debugLogs).toEqual([]);
+
+    // 4. Official additional sources: ws-everything & iga-api use sw, am-config uses eq, and am-authentication reuses Pass 1 authEvents without duplicate fetch
+    queriedSources.length = 0;
+    const extraFilters: Array<{ source: string | null; filter: string | null }> = [];
+    const innerFetch = globalThis.fetch;
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        extraFilters.push({
+          source: parsed.searchParams.get('source'),
+          filter: parsed.searchParams.get('_queryFilter'),
+        });
+      }
+      return innerFetch(url, init);
+    }) as typeof fetch;
+
+    const multiTrace = await provider.getRunTrace({
+      trackingId: 'trk-cfg',
+      role: 'iam_engineer',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+      debugSources: ['am-authentication', 'am-config', 'iga-api', 'ws-everything'],
+    });
+    expect(multiTrace.queriedDebugSources).toEqual([
+      'am-authentication',
+      'am-config',
+      'iga-api',
+      'ws-everything',
+    ]);
+    // Only 1 am-authentication request (Pass 1), plus 3 debug source queries (am-config, iga-api, ws-everything)
+    expect(extraFilters.filter((f) => f.source === 'am-authentication')).toHaveLength(1);
+    expect(extraFilters).toEqual(
+      expect.arrayContaining([
+        { source: 'am-config', filter: '/payload/transactionId eq "tx-cfg"' },
+        { source: 'iga-api', filter: '/payload/transactionId sw "tx-cfg"' },
+        { source: 'ws-everything', filter: '/payload/transactionId sw "tx-cfg"' },
+      ]),
+    );
   });
 
   it('propagates AicTenantAsleepError on 502 from /monitoring/logs and throws 404 when trackingId has no events', async () => {

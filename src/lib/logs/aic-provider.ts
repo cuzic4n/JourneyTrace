@@ -18,8 +18,8 @@ import type {
   SearchRunsParams,
 } from './provider';
 import {
-  isIdmLogSource,
   resolveTenantLogSources,
+  usesSubTransactionPrefix,
   type DebugLogSource,
 } from './sources';
 
@@ -300,8 +300,14 @@ export class AicLogProvider implements LogProvider {
       const debugChunks = computeDebugChunks(authEvents, chunks);
       const sourceResults = await Promise.all(
         debugSources.map(async (source) => {
+          if (source === 'am-authentication') {
+            return authEvents.map((ev) => ({
+              ...ev,
+              source: 'am-authentication',
+            }));
+          }
           const collectedForSource: RawAicLogEvent[] = [];
-          const usePrefixMatch = isIdmLogSource(source);
+          const usePrefixMatch = usesSubTransactionPrefix(source);
           for (let i = 0; i < txIds.length; i += TRANSACTION_BATCH_SIZE) {
             const batch = txIds.slice(i, i + TRANSACTION_BATCH_SIZE);
             const txFilter = buildSingleOrGroupFilter(

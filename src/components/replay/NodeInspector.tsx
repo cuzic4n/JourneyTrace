@@ -14,7 +14,7 @@ import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import { resolveNodeContextInBundle } from '@/lib/graph/builder';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
-import type { DebugLogSource } from '@/lib/logs/sources';
+import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 
 interface NodeInspectorProps {
   rootBundle?: JourneyBundle | null;
@@ -65,8 +65,18 @@ function getLogLevelBadge(level: string): string {
 }
 
 function getLogSourceBadge(logSource: DebugLogSource | undefined): string {
-  if (logSource?.startsWith('idm-')) {
+  if (!logSource) {
+    return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
+  }
+  const cat = getLogSourceCategory(logSource);
+  if (cat === 'idm') {
     return 'bg-teal-100 text-teal-800 dark:bg-teal-900/70 dark:text-teal-200';
+  }
+  if (cat === 'platform') {
+    return 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200';
+  }
+  if (cat === 'ws') {
+    return 'bg-violet-100 text-violet-800 dark:bg-violet-900/70 dark:text-violet-200';
   }
   return 'bg-blue-100 text-blue-800 dark:bg-blue-900/70 dark:text-blue-200';
 }
@@ -425,23 +435,32 @@ export function NodeInspector({
                       >
                         All ({totalDebugLogs})
                       </button>
-                      {sourceEntries.map(([src, count]) => (
-                        <button
-                          key={src}
-                          type="button"
-                          onClick={() => setSourceFilter(src)}
-                          aria-pressed={effectiveSourceFilter === src}
-                          className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
-                            effectiveSourceFilter === src
-                              ? src.startsWith('idm-')
-                                ? 'border-teal-600 bg-teal-600 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950'
-                                : 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-500 dark:text-slate-950'
-                              : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                          }`}
-                        >
-                          {src} ({count})
-                        </button>
-                      ))}
+                      {sourceEntries.map(([src, count]) => {
+                        const cat = getLogSourceCategory(src);
+                        const activeBtn =
+                          cat === 'idm'
+                            ? 'border-teal-600 bg-teal-600 text-white dark:border-teal-400 dark:bg-teal-500 dark:text-slate-950'
+                            : cat === 'platform'
+                              ? 'border-amber-600 bg-amber-600 text-white dark:border-amber-400 dark:bg-amber-500 dark:text-slate-950'
+                              : cat === 'ws'
+                                ? 'border-violet-600 bg-violet-600 text-white dark:border-violet-400 dark:bg-violet-500 dark:text-slate-950'
+                                : 'border-blue-600 bg-blue-600 text-white dark:border-blue-400 dark:bg-blue-500 dark:text-slate-950';
+                        return (
+                          <button
+                            key={src}
+                            type="button"
+                            onClick={() => setSourceFilter(src)}
+                            aria-pressed={effectiveSourceFilter === src}
+                            className={`rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors ${
+                              effectiveSourceFilter === src
+                                ? activeBtn
+                                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                            }`}
+                          >
+                            {src} ({count})
+                          </button>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </div>

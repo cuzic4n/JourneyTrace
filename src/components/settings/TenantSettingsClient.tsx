@@ -18,10 +18,13 @@ import {
 } from 'lucide-react';
 import {
   ALLOWED_DEBUG_LOG_SOURCES,
+  DEBUG_LOG_SOURCE_CATEGORY_LABELS,
   DEBUG_LOG_SOURCE_OPTIONS,
   DEFAULT_DEBUG_LOG_SOURCES,
+  getLogSourceCategory,
   resolveTenantLogSources,
   type DebugLogSource,
+  type DebugLogSourceCategory,
 } from '@/lib/logs/sources';
 import {
   performDeleteTenant,
@@ -527,18 +530,25 @@ export function TenantSettingsClient({
                       <Lock className="h-3 w-3" aria-hidden="true" />
                       Log Secret: {tenant.hasLogApiSecret ? 'Encrypted' : 'Missing'}
                     </span>
-                    {resolveTenantLogSources(tenant.logSources).map((source) => (
-                      <span
-                        key={source}
-                        className={`inline-flex items-center rounded-md px-2 py-1 font-mono text-[11px] font-medium ${
-                          source.startsWith('idm-')
-                            ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
-                            : 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300'
-                        }`}
-                      >
-                        {source}
-                      </span>
-                    ))}
+                    {resolveTenantLogSources(tenant.logSources).map((source) => {
+                      const cat = getLogSourceCategory(source);
+                      const badgeStyle =
+                        cat === 'idm'
+                          ? 'bg-teal-50 text-teal-800 dark:bg-teal-950/60 dark:text-teal-300'
+                          : cat === 'platform'
+                            ? 'bg-amber-50 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                            : cat === 'ws'
+                              ? 'bg-violet-50 text-violet-800 dark:bg-violet-950/60 dark:text-violet-300'
+                              : 'bg-blue-50 text-blue-800 dark:bg-blue-950/60 dark:text-blue-300';
+                      return (
+                        <span
+                          key={source}
+                          className={`inline-flex items-center rounded-md px-2 py-1 font-mono text-[11px] font-medium ${badgeStyle}`}
+                        >
+                          {source}
+                        </span>
+                      );
+                    })}
                   </div>
 
                   {testResult ? (
@@ -885,32 +895,72 @@ export function TenantSettingsClient({
 
             <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
               <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
-                Optional narrow sub-sources ({form.logSources.filter((s) => s !== 'am-everything' && s !== 'idm-everything').length} selected)
+                All {ALLOWED_DEBUG_LOG_SOURCES.length} PingOne AIC log sources — optional specific sources (
+                {
+                  form.logSources.filter(
+                    (s) => s !== 'am-everything' && s !== 'idm-everything',
+                  ).length
+                }{' '}
+                extra selected)
               </summary>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'advanced').map((opt) => {
-                  const checked = form.logSources.includes(opt.id);
-                  return (
-                    <label
-                      key={opt.id}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+              <div className="mt-3 space-y-4">
+                {(form.logSources.length !== 2 ||
+                  !form.logSources.includes('am-everything') ||
+                  !form.logSources.includes('idm-everything')) ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          logSources: [...DEFAULT_DEBUG_LOG_SOURCES],
+                        }))
+                      }
+                      className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
                     >
-                      <input
-                        type="checkbox"
-                        name={`logSource-${opt.id}`}
-                        checked={checked}
-                        onChange={() => toggleLogSource(opt.id)}
-                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
-                      />
-                      <div>
-                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          {opt.shortLabel}
-                        </span>
-                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {opt.description}
-                        </p>
+                      Reset to defaults (am-everything + idm-everything)
+                    </button>
+                  </div>
+                ) : null}
+
+                {(['am', 'idm', 'platform', 'ws'] as DebugLogSourceCategory[]).map((category) => {
+                  const opts = DEBUG_LOG_SOURCE_OPTIONS.filter(
+                    (opt) => opt.tier === 'advanced' && opt.category === category,
+                  );
+                  if (opts.length === 0) return null;
+                  return (
+                    <div key={category} className="space-y-2">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {DEBUG_LOG_SOURCE_CATEGORY_LABELS[category]}
+                      </h4>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {opts.map((opt) => {
+                          const checked = form.logSources.includes(opt.id);
+                          return (
+                            <label
+                              key={opt.id}
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                            >
+                              <input
+                                type="checkbox"
+                                name={`logSource-${opt.id}`}
+                                checked={checked}
+                                onChange={() => toggleLogSource(opt.id)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                              />
+                              <div>
+                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                  {opt.shortLabel}
+                                </span>
+                                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {opt.description}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
                       </div>
-                    </label>
+                    </div>
                   );
                 })}
               </div>
@@ -1039,32 +1089,72 @@ export function TenantSettingsClient({
 
             <details className="rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/50">
               <summary className="cursor-pointer text-xs font-medium text-slate-700 hover:text-slate-900 dark:text-slate-300 dark:hover:text-slate-100">
-                Optional narrow sub-sources ({form.logSources.filter((s) => s !== 'am-everything' && s !== 'idm-everything').length} selected)
+                All {ALLOWED_DEBUG_LOG_SOURCES.length} PingOne AIC log sources — optional specific sources (
+                {
+                  form.logSources.filter(
+                    (s) => s !== 'am-everything' && s !== 'idm-everything',
+                  ).length
+                }{' '}
+                extra selected)
               </summary>
-              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {DEBUG_LOG_SOURCE_OPTIONS.filter((opt) => opt.tier === 'advanced').map((opt) => {
-                  const checked = form.logSources.includes(opt.id);
-                  return (
-                    <label
-                      key={opt.id}
-                      className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+              <div className="mt-3 space-y-4">
+                {(form.logSources.length !== 2 ||
+                  !form.logSources.includes('am-everything') ||
+                  !form.logSources.includes('idm-everything')) ? (
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setForm((prev) => ({
+                          ...prev,
+                          logSources: [...DEFAULT_DEBUG_LOG_SOURCES],
+                        }))
+                      }
+                      className="text-xs font-medium text-blue-700 hover:underline dark:text-blue-300"
                     >
-                      <input
-                        type="checkbox"
-                        name={`logSource-${opt.id}`}
-                        checked={checked}
-                        onChange={() => toggleLogSource(opt.id)}
-                        className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
-                      />
-                      <div>
-                        <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
-                          {opt.shortLabel}
-                        </span>
-                        <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
-                          {opt.description}
-                        </p>
+                      Reset to defaults (am-everything + idm-everything)
+                    </button>
+                  </div>
+                ) : null}
+
+                {(['am', 'idm', 'platform', 'ws'] as DebugLogSourceCategory[]).map((category) => {
+                  const opts = DEBUG_LOG_SOURCE_OPTIONS.filter(
+                    (opt) => opt.tier === 'advanced' && opt.category === category,
+                  );
+                  if (opts.length === 0) return null;
+                  return (
+                    <div key={category} className="space-y-2">
+                      <h4 className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        {DEBUG_LOG_SOURCE_CATEGORY_LABELS[category]}
+                      </h4>
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                        {opts.map((opt) => {
+                          const checked = form.logSources.includes(opt.id);
+                          return (
+                            <label
+                              key={opt.id}
+                              className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900"
+                            >
+                              <input
+                                type="checkbox"
+                                name={`logSource-${opt.id}`}
+                                checked={checked}
+                                onChange={() => toggleLogSource(opt.id)}
+                                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-blue-600"
+                              />
+                              <div>
+                                <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                                  {opt.shortLabel}
+                                </span>
+                                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                                  {opt.description}
+                                </p>
+                              </div>
+                            </label>
+                          );
+                        })}
                       </div>
-                    </label>
+                    </div>
                   );
                 })}
               </div>

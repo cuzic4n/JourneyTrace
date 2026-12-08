@@ -11,13 +11,18 @@ import {
   Moon,
   PauseCircle,
   RefreshCw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { DEMO_SCHEDULE_STATUS, DEMO_TENANT_ID } from '@/lib/aic/constants';
 import {
   ALLOWED_DEBUG_LOG_SOURCES,
+  DEBUG_LOG_SOURCE_CATEGORY_LABELS,
+  DEBUG_LOG_SOURCE_OPTIONS,
   DEFAULT_DEBUG_LOG_SOURCES,
+  getLogSourceCategory,
   resolveTenantLogSources,
   type DebugLogSource,
+  type DebugLogSourceCategory,
 } from '@/lib/logs/sources';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import {
@@ -118,6 +123,7 @@ export function TenantSelector({
 }: TenantSelectorProps) {
   const [testing, setTesting] = useState(false);
   const [testFeedback, setTestFeedback] = useState<TestFeedback | null>(null);
+  const [sourcesPickerOpen, setSourcesPickerOpen] = useState(false);
 
   const selectedTenant = tenants.find((t) => t.id === selectedTenantId) ?? tenants[0] ?? null;
   const isDemo = Boolean(selectedTenant?.isDemo || selectedTenant?.id === DEMO_TENANT_ID);
@@ -341,47 +347,126 @@ export function TenantSelector({
         </div>
 
         {onToggleDebugSource ? (
-          <div className="mt-2.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2 dark:border-slate-800">
-            <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-              Log Sources
-            </span>
-            <span
-              className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
-              title="Always queried to discover journey runs and steps"
-            >
-              am-authentication (steps)
-            </span>
-            {displayedSources.map((src) => {
-              const active = effectiveActiveSources.includes(src);
-              const isIdm = src.startsWith('idm-');
-              return (
-                <button
-                  key={src}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() => onToggleDebugSource(src)}
-                  className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                    active
-                      ? isIdm
-                        ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200'
-                        : 'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-200'
-                      : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
-                  }`}
-                >
-                  <span
-                    className={`h-1.5 w-1.5 rounded-full ${
+          <div className="mt-2.5 border-t border-slate-100 pt-2 dark:border-slate-800">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Log Sources
+              </span>
+              <span
+                className="inline-flex items-center rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300"
+                title="Always queried to discover journey runs and steps"
+              >
+                am-authentication (steps)
+              </span>
+              {displayedSources.map((src) => {
+                const active = effectiveActiveSources.includes(src);
+                const cat = getLogSourceCategory(src);
+                const activeStyles =
+                  cat === 'idm'
+                    ? 'border-teal-300 bg-teal-50 text-teal-800 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-200'
+                    : cat === 'platform'
+                      ? 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/60 dark:text-amber-200'
+                      : cat === 'ws'
+                        ? 'border-violet-300 bg-violet-50 text-violet-800 dark:border-violet-700 dark:bg-violet-950/60 dark:text-violet-200'
+                        : 'border-blue-300 bg-blue-50 text-blue-800 dark:border-blue-700 dark:bg-blue-950/60 dark:text-blue-200';
+                const dotColor =
+                  cat === 'idm'
+                    ? 'bg-teal-500'
+                    : cat === 'platform'
+                      ? 'bg-amber-500'
+                      : cat === 'ws'
+                        ? 'bg-violet-500'
+                        : 'bg-blue-500';
+                return (
+                  <button
+                    key={src}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => onToggleDebugSource(src)}
+                    className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                       active
-                        ? isIdm
-                          ? 'bg-teal-500'
-                          : 'bg-blue-500'
-                        : 'bg-slate-300 dark:bg-slate-700'
+                        ? activeStyles
+                        : 'border-slate-200 bg-white text-slate-500 hover:border-slate-300 hover:text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-400 dark:hover:text-slate-200'
                     }`}
-                    aria-hidden="true"
-                  />
-                  <span>{src}</span>
-                </button>
-              );
-            })}
+                  >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${
+                        active ? dotColor : 'bg-slate-300 dark:bg-slate-700'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span>{src}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => setSourcesPickerOpen((prev) => !prev)}
+                aria-expanded={sourcesPickerOpen}
+                className="inline-flex min-h-7 items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                <SlidersHorizontal className="h-3 w-3" aria-hidden="true" />
+                <span>All {ALLOWED_DEBUG_LOG_SOURCES.length} Sources</span>
+                <ChevronDown
+                  className={`h-3 w-3 transition-transform ${sourcesPickerOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </button>
+            </div>
+
+            {sourcesPickerOpen ? (
+              <div className="mt-2.5 rounded-lg border border-slate-200 bg-slate-50/80 p-3 dark:border-slate-800 dark:bg-slate-950/60">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span className="text-slate-600 dark:text-slate-400">
+                    Defaults to <code className="font-mono">am-everything</code> +{' '}
+                    <code className="font-mono">idm-everything</code> so mislabeled logs aren&apos;t
+                    missed. Toggle any specific PingOne AIC source for this run:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSourcesPickerOpen(false)}
+                    className="font-medium text-blue-700 hover:underline dark:text-blue-300"
+                  >
+                    Done
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {(['am', 'idm', 'platform', 'ws'] as DebugLogSourceCategory[]).map((category) => {
+                    const opts = DEBUG_LOG_SOURCE_OPTIONS.filter((o) => o.category === category);
+                    return (
+                      <div key={category} className="space-y-1.5">
+                        <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                          {DEBUG_LOG_SOURCE_CATEGORY_LABELS[category]}
+                        </div>
+                        <div className="space-y-1">
+                          {opts.map((opt) => {
+                            const checked = effectiveActiveSources.includes(opt.id);
+                            return (
+                              <label
+                                key={opt.id}
+                                title={opt.description}
+                                className="flex cursor-pointer items-center gap-2 rounded px-1.5 py-0.5 text-[11px] hover:bg-white dark:hover:bg-slate-900"
+                              >
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => onToggleDebugSource(opt.id)}
+                                  className="h-3.5 w-3.5 rounded border-slate-300 accent-blue-600"
+                                />
+                                <span className="font-mono text-slate-800 dark:text-slate-200">
+                                  {opt.shortLabel}
+                                </span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
           </div>
         ) : null}
       </div>
