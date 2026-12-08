@@ -1,25 +1,59 @@
 # JourneyTrace — AIC Journey Replay & Debugger
 
-A Docker-first visual authentication debugger for **PingOne Advanced Identity Cloud (AIC)** journeys. Designed for IAM Engineers and Tier-2 Support analysts to search authentication runs, correlate `am-authentication` and `am-everything` logs, replay exact journey topologies step-by-step, inspect user lockout/MFA device state, and troubleshoot failures with an RBAC-guarded AI Debugger.
+An open-source, Docker-first visual authentication debugger for **PingOne Advanced Identity Cloud (AIC)** journeys. Built for IAM Engineers and Tier-2 Support analysts to search authentication runs, correlate `am-authentication` and debug logs across all 21 AIC log sources, replay exact journey topologies step-by-step (including nested inner trees), inspect live user/MFA device state tied to the active run, and troubleshoot failures with an RBAC-guarded AI Debugger.
 
 ---
 
-## Key Capabilities & Architecture
+## Feature Highlights
 
-- **Next.js 16 (App Router, Standalone) + PostgreSQL 16 + Drizzle ORM:** Single self-contained container (`Dockerfile`) paired with PostgreSQL 16 (`docker-compose.yml`). On container startup, `docker-entrypoint.sh` runs `scripts/migrate.mjs` to apply `drizzle/*.sql` before launching the standalone server.
+### Visual Journey Replay & Inner-Tree Navigation
+- **Interactive React Flow Canvas:** Renders your synced AIC authentication tree with per-outcome handles matching AIC Studio, draggable nodes with obstacle-aware edge routing, rolled-up `PageNode` collector badges, and compact step badges inside `InnerTreeEvaluatorNode` sub-trees.
+- **Step-by-Step Replay Scrubber:** Walk `Prev` / `Next` or play through every step while automatically drilling down into nested `InnerTreeEvaluatorNode` sub-trees and returning cleanly to the parent flow.
+- **Run Identity & Sync Awareness:** Displays the full `trackingId` in the run list and top bar, highlights the active `Viewing` / `Loading…` run, and dims/overlays the canvas while switching traces so large trees never leave stale state unflagged.
+- **Transaction Log Fallback:** If a tree definition cannot be fetched or synced yet, JourneyTrace still reconstructs and displays the correlated step-by-step transaction logs.
+
+### Failure Unwinding & Runtime Exception Surfacing
+- **Unwound Jump to Failure:** When a run ends in failure — even when a sub-tree failure routes back to the root `Failure` node — **Jump to Failure** unwinds through nested `InnerTreeEvaluatorNode` frames directly to the originating failing decision node and outcome (e.g., `PushResultVerifierNode` → `FALSE`).
+- **Runtime Log Exceptions:** Detects `ERROR` / script exception events in correlated debug logs (even when caught cleanly so the journey still completes) and surfaces them across canvas nodes, inner-tree badges, the scrubber (**Jump to Exception**), the Node Inspector, and the AI Debugger context.
+
+### Smart Run Search & 21 Official AIC Log Sources
+- **Flexible Run Lookup:** Search by **User, Email, or Transaction ID** (supporting Auto-detect for usernames, emails, bare/wildcard UUIDs, tracking IDs, and browser DevTools `x-forgerock-transactionid` headers) or leave blank to browse recent runs across `15m`, `30m`, `1h`, `6h`, and `24h` presets (defaulting live tenants to `15m`).
+- **Reliable 6h / 24h Discovery:** Pushes **Journey Filter** (`treeName`) down into AIC's `_queryFilter` (`entries/info/treeName` & `entries/moduleId`) and slices blank-query discovery progressively newest-first (`1h → 2h → 3h → 6h → 12h`), preventing AIC's oldest-first pagination from filling `6h`/`24h` windows with older background events.
+- **Signal-to-Noise Cleanup:** Filters platform-internal journeys such as `FRServiceAccountInternal` out of default search results and merges overlapping tracking IDs cleanly into unified runs.
+- **All 21 AIC Log Sources:** `am-authentication` is always-on for Pass 1 run discovery; `am-everything` is enabled by default for deep debug correlation, with `idm-everything` opt-in and every other AM, IDM, Platform/IGA, and Web Services source selectable in the top bar.
+- **Live Activity & Copy Debug:** Real-time activity strip tracks every AIC API query with timing, plus a one-click **Copy Debug** button that captures a sanitized diagnostic snapshot JSON for sharing or bug reports.
+
+### Live User & MFA Device Inspector (Trace-Correlated)
+- **Ephemeral IDM & AM 2FA Inspection:** Query live user lockout, expiration, and enrolled `WebAuthn / Passkey`, `OATH TOTP`, `PingOne Push`, and `Bound Device` records directly from IDM & AM without writing user profiles to PostgreSQL; raw public keys, shared secrets, and recovery codes are stripped server-side.
+- **MFA Activity in Current Run:** Summarizes every MFA step executed in the loaded trace with outcome pills, click-to-jump `Step #` links back to the canvas, and **Enrollment mismatch** alerts when a journey attempts a factor for which the user has 0 enrolled devices.
+- **Three-Tier Device Highlighting:** Guards on principal identity (hiding highlights if you inspect a different user) and flags matching devices with honest confidence badges:
+  1. **Exact Log Match (`exact_log`):** Device UUID found in correlated debug logs (`Used in this run` / `Registered in this run` / `Failed in this run`).
+  2. **Timestamp + Factor Match (`timestamp_factor`):** Matching factor node executed and the device's `lastUsedAt` (or `createdAt` for registration nodes) falls within the run window.
+  3. **Factor-Level Fallback (`factor_only`):** Honest factor-level badge when `lastUsedAt` was later overwritten on historical runs or did not update on a denied push.
+
+### RBAC-Guarded AI Debugger
+- **Bring-Your-Own LLM (Vercel AI SDK v6):** Supports `google` (Gemini), `openai`, and `anthropic` with a live model switcher inside the panel (`gemini-4-hydrogen` default, plus `gemini-4-argon`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`, or configured provider models).
+- **Interactive Side Panel:** Markdown rendering, drag-to-resize width, full-screen toggle, and grouped read-only inspection tools (`get_run_summary`, `get_trace_steps`, `get_step_logs`, `get_node_definition`, `get_node_script_source`, `get_user_mfa_snapshot`).
+
+---
+
+## Architecture, RBAC & Security
+
+- **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (33 test files, 230 tests).
+- **Container Startup:** Single self-contained `Dockerfile` (`node:24-alpine`) paired with PostgreSQL 16 (`docker-compose.yml`). On container boot, `docker-entrypoint.sh` executes `scripts/migrate.mjs` to apply `drizzle/*.sql` before launching `server.js`.
 - **Role-Based Access Control (RBAC):**
-  - `iam_engineer`: Full administrative access — manage AIC tenants & schedules (`/settings/tenants`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw debug payloads.
-  - `tier2_support`: Operational troubleshooting — search runs, replay journeys, inspect user account & MFA device status, and use the AI Debugger with server-side redaction (script source code, raw diagnostic snapshots, and tenant secrets are stripped).
-- **Immutable Audit Trail:** Every authentication, tenant admin, journey sync, run lookup, user snapshot, and AI debug request logs an immutable record in `audit_logs`. Target identifiers (`username`, `mail`, `userId`) are recorded in plaintext by default for easier troubleshooting, or normalized and SHA-256 hashed when `AUDIT_HASH_TARGETS=true` is enabled.
-- **Encrypted Multi-Tenant Storage:** PingOne AIC Service Account JWKs and Log API secrets are encrypted at rest with AES-256-GCM (`TENANT_ENCRYPTION_KEY`) and are write-only via API/UI.
-- **Built-in Demo Sandbox:** Includes an offline `Demo Sandbox (Synthetic)` provider with zero outbound network calls so teams can evaluate the full workbench immediately after first-run setup.
-- **Bring-Your-Own LLM AI Debugger:** Powered by Vercel AI SDK v6 (`google`, `openai`, or `anthropic` via environment variables) with server-side RBAC-enforced tools.
+  - `iam_engineer`: Full administrative access — manage AIC tenants & schedules (`/settings/tenants`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
+  - `tier2_support`: Operational troubleshooting — search runs, replay journeys, inspect user/MFA state, and use the AI Debugger with server-side redaction (script source code, raw diagnostic payloads, and tenant secrets are stripped before reaching the browser or LLM tools).
+- **Encrypted Multi-Tenant Secrets:** PingOne AIC Service Account JWKs and Log API secrets are encrypted at rest with AES-256-GCM (`TENANT_ENCRYPTION_KEY`) and are write-only via API/UI.
+- **SSRF & Cookie Hardening:** Outbound AIC requests enforce HTTPS-only DNS/IP validation (and optional `TENANT_ALLOWED_DOMAIN_SUFFIXES`), paired with PostgreSQL-backed 256-bit hashed session cookies.
+- **Immutable Audit Trail (`/settings/audit`):** Records authentication, tenant admin, journey sync, run lookup, trace inspection, user snapshot, and AI debug events in `audit_logs`. Target identifiers (`username`, `mail`, `userId`) are stored in plaintext by default for easier troubleshooting, or normalized and SHA-256 hashed when `AUDIT_HASH_TARGETS=true`.
+- **Built-in Demo Sandbox & Onboarding:** Ships with an offline `Demo Sandbox (Synthetic)` tenant and a dismissible first-run onboarding cue to guide connecting your first live AIC tenant.
 
 ---
 
 ## Quickstart with Docker Compose (Mac & Linux)
 
-The container images (`node:24-alpine` and `postgres:16-alpine`) are multi-architecture and run natively on both **macOS Apple Silicon (`linux/arm64`)** and **Linux (`linux/amd64`)**.
+The container images (`node:24-alpine` and `postgres:16-alpine`) support both **macOS Apple Silicon (`linux/arm64`)** and **Linux (`linux/amd64`)**.
 
 ### 1. Configure Environment Variables
 
@@ -36,25 +70,25 @@ Generate 32-byte hex keys for `TENANT_ENCRYPTION_KEY` and `SESSION_SECRET`:
 openssl rand -hex 32
 ```
 
-Required and optional `.env` variables:
+Environment variables:
 
 | Variable | Required | Description |
 | --- | --- | --- |
 | `TENANT_ENCRYPTION_KEY` | **Yes** | 32-byte key (64 hex chars or base64) used for AES-256-GCM encryption of tenant JWKs and Log API secrets. |
 | `SESSION_SECRET` | **Yes** | 32-byte random secret reserved for deployment secret parity alongside PostgreSQL-backed 256-bit hashed sessions. |
 | `AI_PROVIDER` | No | `google` (default), `openai`, or `anthropic`. |
-| `AI_MODEL` | No | Optional default model override (defaults: `gemini-4-hydrogen`, `gpt-4.1-mini`, `claude-sonnet-4-5`). Engineers can also switch between configured models (e.g., `gemini-4-hydrogen`, `gemini-4-argon`, `gemini-4-neon`, `gemini-4-carbon`, `gemini-3.5-flash-lite`) live inside the AI Debugger panel. |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | For AI (`google`) | API key when `AI_PROVIDER=google`. |
-| `OPENAI_API_KEY` | For AI (`openai`) | API key when `AI_PROVIDER=openai`. |
-| `ANTHROPIC_API_KEY` | For AI (`anthropic`) | API key when `AI_PROVIDER=anthropic`. |
+| `AI_MODEL` | No | Optional default model override (defaults: `gemini-4-hydrogen`, `gpt-4.1-mini`, `claude-sonnet-4-5`). Live switchable in the AI Debugger UI. |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | For AI (`google`) | API key when using Google Gemini models. |
+| `OPENAI_API_KEY` | For AI (`openai`) | API key when using OpenAI models. |
+| `ANTHROPIC_API_KEY` | For AI (`anthropic`) | API key when using Anthropic models. |
+| `AUDIT_HASH_TARGETS` | No | `false` (default) records plaintext lookup targets in `audit_logs`; set `true` to SHA-256 hash target identifiers. |
 | `TENANT_ALLOWED_DOMAIN_SUFFIXES` | No | Optional comma-separated allowlist of allowed AIC host suffixes (e.g. `forgeblocks.com,id.company.com`) for SSRF hardening. |
 | `COOKIE_SECURE` | No | Optional `true`/`false` override for session cookie `Secure` flag (auto-detected from HTTPS / `x-forwarded-proto`). |
 
 ### 2. Build & Start the Stack
 
 ```bash
-docker compose build
-docker compose up -d
+docker compose up -d --build
 ```
 
 Verify the database migration and server health:
@@ -74,18 +108,18 @@ Open **http://localhost:3000** in your browser.
 ## First-Run Setup & Demo Sandbox Walkthrough
 
 1. **Bootstrap the Initial Admin (`/setup`):**
-   - On first launch (when the `users` table is empty), navigating to `/` redirects to `/setup`.
-   - Create your initial **IAM Engineer** administrator account (no SMTP server is needed).
-   - Once created, `/setup` locks automatically. Additional team members can be onboarded from **Users & Invites** (`/settings/users`) using single-use 7-day invite links.
+   - On first launch (when the `users` table is empty), `/` redirects to `/setup`.
+   - Create your initial **IAM Engineer** administrator account (no SMTP server required).
+   - Once created, `/setup` locks automatically. Additional team members can be invited from **Users & Invites** (`/settings/users`) via single-use 7-day invite links.
 
 2. **Try `Demo Sandbox (Synthetic)` Immediately:**
-   - Select **Demo Sandbox (Synthetic)** from the tenant bar at the top of the workbench.
-   - Search for `alice` (or `alice@example.com`, `usr-alice-001`, or a specific tracking ID) within the **Last 1h** preset.
-   - Explore the three synthetic authentication runs on `ComplexLoginJourney` (including nested `MFA_Chooser_SubTree` drill-down):
+   - Select **Demo Sandbox (Synthetic)** from the tenant selector (preloaded by default on first run with zero outbound calls).
+   - Search for `alice` (or `alice@example.com`, `usr-alice-001`, or a tracking ID) within **Last 1h**.
+   - Explore the three synthetic runs on `ComplexLoginJourney` (including nested `MFA_Chooser_SubTree` drill-down):
      1. `trk-demo-script-fail-001`: `ScriptedDecisionNode` (`CheckDeviceRiskAndRoute`) throws a `TypeError` on line 18 when `deviceProfile` is `null`.
-     2. `trk-demo-push-abandoned-002`: Branches into `MFA_Chooser_SubTree`, sends a PingOne Push challenge to an older device, and times out in `PollingWaitNode`.
-     3. `trk-demo-passkey-success-003`: Branches into `MFA_Chooser_SubTree` and completes via WebAuthn passkey.
-   - Use the **Replay Scrubber** (`Prev` / `Next` / step timeline) to walk node-by-node across the React Flow graph, open **User & MFA** to inspect Alice's account status and enrolled MFA factors, and open the **AI Debugger** side panel (if an LLM key is configured) to ask for root-cause analysis.
+     2. `trk-demo-push-abandoned-002`: Branches into `MFA_Chooser_SubTree`, dispatches a PingOne Push challenge to an older device, and times out in `PollingWaitNode`.
+     3. `trk-demo-passkey-success-003`: Branches into `MFA_Chooser_SubTree` and succeeds via Alice's `MacBook Pro Touch ID` passkey (`webauthn-alice-001`).
+   - Step through with the **Replay Scrubber**, inspect Alice's correlated MFA devices in **User & MFA**, and open the **AI Debugger** (when an LLM key is configured) for automated root-cause analysis.
 
 ---
 
@@ -97,28 +131,28 @@ As an **IAM Engineer**, open **Tenants** (`/settings/tenants`) and add a tenant 
 
 Create a Service Account in your PingOne AIC tenant admin console with read scopes:
 
-- `fr:am:*` — reads authentication tree definitions, nodes, and scripts (`/am/json/realms/root/realms/<realm>/realm-config/authentication/authenticationtrees/...`)
-- `fr:idm:*` — resolves managed users and MFA device metadata (`/openidm/managed/<realm>_user`, `/am/json/realms/root/realms/<realm>/users/<userName>/devices/...`)
+- `fr:am:*` — reads authentication tree definitions, inner trees, nodes, and scripts (`/am/json/realms/root/realms/<realm>/realm-config/authentication/authenticationtrees/...`)
+- `fr:idm:*` — resolves managed users and AM 2FA device metadata (`/openidm/managed/<realm>_user`, `/am/json/realms/root/realms/<realm>/users/<userName>/devices/...`)
 
-Paste the **Service Account ID** and the **Service Account Private JWK** JSON (`{"kty":"RSA","kid":"...","d":"..."}`) into the tenant form. The server signs short-lived `RS256`/`ES256`/`EdDSA` JWT assertions to `/am/oauth2/access_token` and caches tokens in memory.
+Paste the **Service Account ID** and **Service Account Private JWK** JSON (`{"kty":"RSA","kid":"...","d":"..."}`) into the tenant form. The server signs short-lived `RS256`/`ES256`/`EdDSA` JWT assertions to `/am/oauth2/access_token` (`client_id=service-account`) and caches tokens in memory.
 
 ### 2. PingOne AIC Log API Credentials (`x-api-key`, `x-api-secret`)
 
-Create an Audit/Log API key in PingOne AIC and enter the **Log API Key** and **Log API Secret** into the tenant form. JourneyTrace queries `/monitoring/logs` across `am-authentication` and `am-everything` using `x-api-key` and `x-api-secret` headers, automatically chunking wide time ranges to respect AIC query limits.
+Create an Audit/Log API key in PingOne AIC and enter the **Log API Key** and **Log API Secret** into the tenant form. JourneyTrace queries `/monitoring/logs` using `x-api-key` and `x-api-secret` headers across `am-authentication` and any enabled debug log sources.
 
 ### 3. Dev-Tenant Scheduling & Sleep (`502`/`503`/`504`) Handling
 
-PingOne AIC dev/sandbox tenants often hibernate outside business hours and require ~20 minutes to warm up:
+PingOne AIC dev/sandbox tenants often hibernate outside business hours and take ~20 minutes to warm up:
 
-- Configure **Dev-Tenant Schedule** (`weekdays`, `spinUpTime`, `spinDownTime`, `timezone`, `warmupMinutes`, `onlySpinDown`, `idleSleep`) per tenant in `/settings/tenants` to display live schedule badges (`Active`, `Warming Up`, `Scheduled Asleep`, `Paused`, `Unscheduled`).
-- Use **Test Connection** to probe `/am/json/serverinfo/*` (protected against SSRF via HTTPS-only DNS/IP validation).
-- When AIC returns `502`, `503`, `504`, or times out, the workbench displays a clear **"Tenant appears asleep or warming up (~20 min after spin-up)"** banner with a retry action, while previously cached journey diagrams remain viewable from PostgreSQL (`journey_cache`).
+- Configure **Dev-Tenant Schedule** (`weekdays`, `spinUpTime`, `spinDownTime`, `timezone`, `warmupMinutes`, `onlySpinDown`, `idleSleep`) per tenant in `/settings/tenants` to show live schedule badges (`Active`, `Warming Up`, `Scheduled Asleep`, `Paused`, `Unscheduled`).
+- Use **Test Connection** to probe `/am/json/serverinfo/*`.
+- When AIC returns `502`, `503`, `504`, or times out, the workbench displays a **"Tenant appears asleep or warming up (~20 min after spin-up)"** banner with a retry action while previously synced journey diagrams remain viewable from PostgreSQL (`journey_cache`).
 
 ---
 
 ## Security & Audit Log Viewer
 
-IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, etc.) by action, actor role, and tenant without exposing plaintext customer PII.
+IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
 
 ---
 
@@ -134,14 +168,14 @@ IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, re
 
 2. **Provision Cloud SQL (PostgreSQL 16):**
    - Create a PostgreSQL 16 Cloud SQL instance with Private IP (or connect via the Cloud SQL Auth Proxy sidecar in your GKE Pod).
-   - Set `DATABASE_URL` to the Cloud SQL connection string (e.g. `postgresql://journeytrace:PASSWORD@127.0.0.1:5432/journeytrace` with the Auth Proxy sidecar, or the Private IP address).
-   - On container boot, `docker-entrypoint.sh` automatically runs `scripts/migrate.mjs` against `DATABASE_URL` before starting `server.js`. If running multiple replicas, ensure `scripts/migrate.mjs` runs as a Kubernetes pre-upgrade `Job` or init step, or scale to `1` during schema upgrades.
+   - Set `DATABASE_URL` to the Cloud SQL connection string.
+   - On container boot, `docker-entrypoint.sh` runs `scripts/migrate.mjs` against `DATABASE_URL` before starting `server.js`. When running multiple replicas, run `scripts/migrate.mjs` in a Kubernetes pre-upgrade `Job` or scale to `1` during schema upgrades.
 
 3. **Configure Secrets & Environment Variables:**
-   - Store `DATABASE_URL`, `TENANT_ENCRYPTION_KEY`, `SESSION_SECRET`, and your chosen LLM key (`GOOGLE_GENERATIVE_AI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`) in Kubernetes Secrets / Secret Manager.
+   - Store `DATABASE_URL`, `TENANT_ENCRYPTION_KEY`, `SESSION_SECRET`, and your chosen LLM API key in Kubernetes Secrets / Secret Manager.
    - Recommended production settings:
-     - `TENANT_ALLOWED_DOMAIN_SUFFIXES=forgeblocks.com` (restricts outbound AIC tenant FQDNs to approved domains)
-     - `COOKIE_SECURE=true` (when served behind HTTPS Ingress / Cloud Load Balancing; `x-forwarded-proto: https` is also honored automatically)
+     - `TENANT_ALLOWED_DOMAIN_SUFFIXES=forgeblocks.com`
+     - `COOKIE_SECURE=true` (behind TLS Ingress / Cloud Load Balancing; `x-forwarded-proto: https` is also honored automatically)
 
 4. **Health Checks & Ingress:**
    - Configure GKE readiness and liveness probes on HTTP `GET /api/health` port `3000` (returns `200 {"ok":true,"db":"connected"}` when Postgres is reachable, `503` otherwise).
@@ -156,8 +190,14 @@ npm install
 npm run db:migrate   # applies drizzle/*.sql to DATABASE_URL
 npm run dev          # starts Next.js dev server on :3000
 
-npm test             # runs Vitest unit & route tests
+npm test             # runs Vitest unit, route, and component tests
 npm run lint         # runs ESLint
 npx tsc --noEmit     # runs TypeScript type checking
 npm run build        # verifies production Next.js standalone build
 ```
+
+---
+
+## Contributing
+
+JourneyTrace is public and open for community use. Issues, pull requests, and forks are welcome!
