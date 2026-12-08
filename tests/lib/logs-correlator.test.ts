@@ -1,0 +1,401 @@
+import { describe, expect, it } from 'vitest';
+import {
+  reconstructRunTrace,
+  redactTraceForRole,
+  summarizeRunsFromAuthEvents,
+} from '@/lib/logs/correlator';
+
+describe('log correlator & trace reconstructor (Review Focus #2 & #4)', () => {
+  it('stitches multi-transactionId steps, recovers pre-username nodes, computes deltas, detects failure, and correlates mixed plaintext + JSON am-everything logs', () => {
+    const authEvents = [
+      // Deliberately provide out of order to ensure chronological ordering
+      {
+        timestamp: '2026-12-07T10:00:02.500Z',
+        source: 'am-authentication',
+        payload: {
+          timestamp: '2026-12-07T10:00:02.500Z',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-3',
+          trackingIds: ['trk-1'],
+          principal: ['alice'],
+          entries: [
+            {
+              moduleId: 'ScriptedDecisionNode',
+              info: {
+                treeName: 'ComplexLoginJourney',
+                nodeId: 'node-script-1',
+                displayName: 'CheckDeviceRisk',
+                nodeType: 'ScriptedDecisionNode',
+                nodeOutcome: 'Error',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.000Z',
+        source: 'am-authentication',
+        payload: {
+          timestamp: '2026-12-07T10:00:00.000Z',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-1',
+          trackingIds: ['trk-1'],
+          // Pre-username node omits principal
+          entries: [
+            {
+              moduleId: 'PageNode',
+              info: {
+                treeName: 'ComplexLoginJourney',
+                nodeId: 'node-page-1',
+                displayName: 'Username & Password',
+                nodeType: 'PageNode',
+                nodeOutcome: 'outcome',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:03.000Z',
+        source: 'am-authentication',
+        payload: {
+          timestamp: '2026-12-07T10:00:03.000Z',
+          eventName: 'AM-TREE-LOGIN-COMPLETED',
+          transactionId: 'tx-4',
+          trackingIds: ['trk-1'],
+          principal: ['alice'],
+          result: 'FAILED',
+          entries: [
+            {
+              moduleId: 'ComplexLoginJourney',
+              info: {
+                treeName: 'ComplexLoginJourney',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:01.200Z',
+        source: 'am-authentication',
+        payload: {
+          timestamp: '2026-12-07T10:00:01.200Z',
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-2',
+          trackingIds: ['trk-1'],
+          principal: 'alice',
+          entries: [
+            {
+              moduleId: 'DataStoreDecisionNode',
+              info: {
+                treeName: 'ComplexLoginJourney',
+                nodeId: 'node-ds-1',
+                displayName: 'Data Store Decision',
+                nodeType: 'DataStoreDecisionNode',
+                nodeOutcome: 'true',
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const debugEvents = [
+      // Plaintext am-everything entry matching tx-3
+      {
+        timestamp: '2026-12-07T10:00:02.400Z',
+        type: 'text/plain',
+        source: 'am-everything',
+        payload:
+          'amAuth:12/07/2026 10:00:02:400 AM UTC: Thread[http-nio-8080-exec-3]: TransactionId[tx-3] ERROR: Script CheckDeviceRisk threw exception\n\tat org.forgerock.openam.scripting.StandardScriptEngine.eval(StandardScriptEngine.java:142)\n\tat java.base/java.lang.Thread.run(Thread.java:833)',
+      },
+      // Structured JSON am-everything entry matching tx-3
+      {
+        timestamp: '2026-12-07T10:00:02.450Z',
+        type: 'application/json',
+        source: 'am-everything',
+        payload: {
+          timestamp: '2026-12-07T10:00:02.450Z',
+          level: 'ERROR',
+          logger: 'org.forgerock.openam.auth.nodes.ScriptedDecisionNode',
+          transactionId: 'tx-3',
+          message: "TypeError: Cannot read property 'deviceScore' of null",
+          exception:
+            "javax.script.ScriptException: TypeError: Cannot read property 'deviceScore' of null in <eval> at line number 27\n\tat org.forgerock.openam.auth.nodes.ScriptedDecisionNode.process(ScriptedDecisionNode.java:99)",
+        },
+      },
+      // Noise from another transaction
+      {
+        timestamp: '2026-12-07T10:00:02.490Z',
+        type: 'application/json',
+        source: 'am-everything',
+        payload: {
+          timestamp: '2026-12-07T10:00:02.490Z',
+          level: 'INFO',
+          transactionId: 'tx-unrelated',
+          message: 'Unrelated event',
+        },
+      },
+    ];
+
+    const trace = reconstructRunTrace(authEvents, debugEvents, { trackingId: 'trk-1' });
+
+    expect(trace.run.trackingId).toBe('trk-1');
+    expect(trace.run.treeName).toBe('ComplexLoginJourney');
+    expect(trace.run.principal).toBe('alice');
+    expect(trace.run.status).toBe('failure');
+    expect(trace.run.startTime).toBe('2026-12-07T10:00:00.000Z');
+    expect(trace.run.endTime).toBe('2026-12-07T10:00:03.000Z');
+    expect(trace.run.durationMs).toBe(3000);
+    expect(trace.run.transactionIds).toEqual(['tx-1', 'tx-2', 'tx-3', 'tx-4']);
+    expect(trace.run.lastNodeId).toBe('node-script-1');
+    expect(trace.run.lastNodeDisplayName).toBe('CheckDeviceRisk');
+
+    expect(trace.steps).toHaveLength(4);
+    expect(trace.steps.map((s) => s.index)).toEqual([1, 2, 3, 4]);
+    expect(trace.steps.map((s) => s.nodeType)).toEqual([
+      'PageNode',
+      'DataStoreDecisionNode',
+      'ScriptedDecisionNode',
+      'Failure',
+    ]);
+    expect(trace.steps.map((s) => s.durationFromPrevMs)).toEqual([0, 1200, 1300, 500]);
+    expect(trace.steps[2].nodeOutcome).toBe('Error');
+    expect(trace.steps[2].isFailure).toBe(true);
+    expect(trace.steps[3].isFailure).toBe(true);
+
+    // Step #3 should have both plaintext and JSON am-everything logs for tx-3
+    expect(trace.steps[2].debugLogs).toHaveLength(2);
+    expect(trace.steps[2].debugLogs[0].transactionId).toBe('tx-3');
+    expect(trace.steps[2].debugLogs[0].level).toBe('ERROR');
+    expect(trace.steps[2].debugLogs[1].transactionId).toBe('tx-3');
+    expect(trace.steps[2].debugLogs[1].message).toContain('deviceScore');
+
+    // Step #1, #2, #4 should have no logs
+    expect(trace.steps[0].debugLogs).toEqual([]);
+    expect(trace.steps[1].debugLogs).toEqual([]);
+    expect(trace.steps[3].debugLogs).toEqual([]);
+  });
+
+  it('prefers non-terminal node step when AM-TREE-LOGIN-COMPLETED shares tx-3, and increments loopCount on node retries', () => {
+    const authEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.000Z',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-1',
+          trackingIds: ['trk-loop'],
+          entries: [
+            {
+              info: {
+                treeName: 'OtpTree',
+                nodeId: 'otp-node',
+                displayName: 'Verify OTP',
+                nodeType: 'OathTokenVerifierNode',
+                nodeOutcome: 'false',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:05.000Z',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-2',
+          trackingIds: ['trk-loop'],
+          principal: ['bob'],
+          entries: [
+            {
+              info: {
+                treeName: 'OtpTree',
+                nodeId: 'otp-node',
+                displayName: 'Verify OTP',
+                nodeType: 'OathTokenVerifierNode',
+                nodeOutcome: 'Error',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:05.020Z',
+        payload: {
+          eventName: 'AM-TREE-LOGIN-COMPLETED',
+          transactionId: 'tx-2',
+          trackingIds: ['trk-loop'],
+          principal: ['bob'],
+          result: 'FAILED',
+          entries: [{ info: { treeName: 'OtpTree' } }],
+        },
+      },
+    ];
+
+    const debugEvents = [
+      {
+        timestamp: '2026-12-07T10:00:04.990Z',
+        source: 'am-everything',
+        payload: {
+          level: 'ERROR',
+          transactionId: 'tx-2',
+          message: 'OATH verification exception',
+        },
+      },
+    ];
+
+    const trace = reconstructRunTrace(authEvents, debugEvents, { trackingId: 'trk-loop' });
+    expect(trace.steps[0].loopCount).toBe(1);
+    expect(trace.steps[1].loopCount).toBe(2);
+    expect(trace.steps[1].debugLogs).toHaveLength(1);
+    expect(trace.steps[2].debugLogs).toHaveLength(0);
+  });
+
+  it('detects abandoned runs when AM-TREE-LOGIN-STARTED and nodes appear without AM-TREE-LOGIN-COMPLETED', () => {
+    const authEvents = [
+      {
+        timestamp: '2026-12-07T11:00:00.000Z',
+        payload: {
+          eventName: 'AM-TREE-LOGIN-STARTED',
+          transactionId: 'tx-start',
+          trackingIds: ['trk-abandoned'],
+          entries: [{ info: { treeName: 'ComplexLoginJourney' } }],
+        },
+      },
+      {
+        timestamp: '2026-12-07T11:00:01.000Z',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-page',
+          trackingIds: ['trk-abandoned'],
+          principal: ['alice'],
+          entries: [
+            {
+              info: {
+                treeName: 'ComplexLoginJourney',
+                nodeId: 'node-push-1',
+                displayName: 'Push MFA',
+                nodeType: 'PushSenderNode',
+                nodeOutcome: 'sent',
+              },
+            },
+          ],
+        },
+      },
+    ];
+
+    const trace = reconstructRunTrace(authEvents, [], { trackingId: 'trk-abandoned' });
+    expect(trace.run.status).toBe('abandoned');
+    expect(trace.run.startTime).toBe('2026-12-07T11:00:00.000Z');
+    expect(trace.run.endTime).toBe('2026-12-07T11:00:01.000Z');
+    expect(trace.run.durationMs).toBe(1000);
+    expect(trace.run.lastNodeId).toBe('node-push-1');
+    expect(trace.run.lastNodeDisplayName).toBe('Push MFA');
+    expect(trace.run.transactionIds).toEqual(['tx-start', 'tx-page']);
+    expect(trace.steps).toHaveLength(1);
+    expect(trace.steps[0].nodeId).toBe('node-push-1');
+
+    const summaries = summarizeRunsFromAuthEvents(authEvents);
+    expect(summaries).toHaveLength(1);
+    expect(summaries[0].status).toBe('abandoned');
+  });
+
+  it('redactTraceForRole strips rawPayload and sanitizes stack traces for tier2_support while preserving full details for iam_engineer', () => {
+    const authEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.000Z',
+        payload: {
+          eventName: 'AM-NODE-LOGIN-COMPLETED',
+          transactionId: 'tx-1',
+          trackingIds: ['trk-redact'],
+          principal: ['alice'],
+          entries: [
+            {
+              info: {
+                treeName: 'Login',
+                nodeId: 'n1',
+                displayName: 'Risk Script',
+                nodeType: 'ScriptedDecisionNode',
+                nodeOutcome: 'Error',
+              },
+            },
+          ],
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.500Z',
+        payload: {
+          eventName: 'AM-TREE-LOGIN-COMPLETED',
+          transactionId: 'tx-1',
+          trackingIds: ['trk-redact'],
+          principal: ['alice'],
+          result: 'FAILED',
+          entries: [{ info: { treeName: 'Login' } }],
+        },
+      },
+    ];
+
+    const debugEvents = [
+      {
+        timestamp: '2026-12-07T10:00:00.200Z',
+        type: 'application/json',
+        source: 'am-everything',
+        payload: {
+          timestamp: '2026-12-07T10:00:00.200Z',
+          level: 'ERROR',
+          logger: 'org.forgerock.openam.auth.nodes.ScriptedDecisionNode',
+          transactionId: 'tx-1',
+          message: 'Script execution failed for RiskCheck',
+          exception:
+            "javax.script.ScriptException: TypeError: null reference in <eval> at line number 42\n\tat org.forgerock.openam.scripting.StandardScriptEngine.eval(StandardScriptEngine.java:142)\nCaused by: java.lang.NullPointerException\n\tat com.sun.identity.shared.Utils.check(Utils.java:19)",
+          secretInternalField: 'INTERNAL_SECRET_DIAGNOSTIC',
+        },
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.300Z',
+        type: 'text/plain',
+        source: 'am-everything',
+        payload: '2026-12-07T10:00:00.300Z WARN transactionId=tx-1 Risk score exceeded threshold',
+      },
+      {
+        timestamp: '2026-12-07T10:00:00.350Z',
+        type: 'application/json',
+        source: 'am-everything',
+        payload: {
+          level: 'DEBUG',
+          transactionId: 'tx-1',
+          secretInternalMap: 'SHOULD_NEVER_LEAK_VIA_MESSAGE',
+        },
+      },
+    ];
+
+    const rawTrace = reconstructRunTrace(authEvents, debugEvents, { trackingId: 'trk-redact' });
+
+    const engineerTrace = redactTraceForRole(rawTrace, 'iam_engineer');
+    expect(engineerTrace.redactedForRole).toBe('iam_engineer');
+    expect(engineerTrace.steps[0].debugLogs[0].rawPayload).toBeDefined();
+    expect(engineerTrace.steps[0].debugLogs[0].message).toContain('StandardScriptEngine.java:142');
+    expect(JSON.stringify(engineerTrace)).toContain('INTERNAL_SECRET_DIAGNOSTIC');
+
+    const tier2Trace = redactTraceForRole(rawTrace, 'tier2_support');
+    expect(tier2Trace.redactedForRole).toBe('tier2_support');
+
+    for (const step of tier2Trace.steps) {
+      for (const log of step.debugLogs) {
+        expect('rawPayload' in log).toBe(false);
+        expect(log.rawPayload).toBeUndefined();
+      }
+    }
+
+    const serializedTier2 = JSON.stringify(tier2Trace);
+    expect(serializedTier2).not.toContain('INTERNAL_SECRET_DIAGNOSTIC');
+    expect(serializedTier2).not.toContain('SHOULD_NEVER_LEAK_VIA_MESSAGE');
+    expect(serializedTier2).not.toContain('StandardScriptEngine.java');
+    expect(serializedTier2).not.toContain('com.sun.identity');
+    expect(serializedTier2).not.toContain('org.forgerock.openam.scripting');
+    expect(serializedTier2).not.toContain('Caused by:');
+    expect(serializedTier2).not.toContain('at line number 42');
+    expect(tier2Trace.steps[0].debugLogs[0].message).toMatch(/redacted/i);
+    // Safe non-stack-trace message remains readable
+    expect(tier2Trace.steps[0].debugLogs[1].message).toContain('Risk score exceeded threshold');
+  });
+});

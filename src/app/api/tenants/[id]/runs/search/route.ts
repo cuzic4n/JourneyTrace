@@ -1,0 +1,77 @@
+import { NextResponse } from 'next/server';
+import { z } from 'zod';
+import { handleAicRouteError } from '@/lib/aic/errors';
+import { recordAuditLog } from '@/lib/audit';
+import { HttpRequestError, requireSession } from '@/lib/auth/rbac';
+import { AicLogProvider } from '@/lib/logs/aic-provider';
+import { resolveTimeWindow } from '@/lib/logs/chunker';
+import { getTenantWithSecrets } from '@/lib/tenants/repository';
+
+export const dynamic = 'force-dynamic';
+
+const searchRunsBodySchema = z.object({
+  query: z.string().trim().min(1, 'Search query is required').max(256),
+  queryType: z.enum(['auto', 'user', 'trackingId', 'transactionId']).optional().default('auto'),
+  beginTime: z.string().trim().optional(),
+  endTime: z.string().trim().optional(),
+  preset: z.enum(['1h', '6h', '24h', '72h', '7d']).optional(),
+  treeName: z.string().trim().max(200).optional(),
+  limit: z.number().int().min(1).max(200).optional(),
+});
+
+interface RouteContext {
+  params: Promise<{ id: string }>;
+}
+
+export async function POST(request: Request, context: RouteContext) {
+  try {
+    const actor = await requireSession();
+    const { id } = await context.params;
+    const body = await request.json();
+    const parsed = searchRunsBodySchema.parse(body);
+
+    const window = resolveTimeWindow({
+      preset: parsed.preset,
+      beginTime: parsed.beginTime,
+      endTime: parsed.endTime,
+    });
+
+    const tenant = await getTenantWithSecrets(id);
+    if (!tenant) {
+      throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
+    }
+
+    const provider = new AicLogProvider(tenant);
+    const runs = await provider.searchRuns({
+      query: parsed.query,
+      queryType: parsed.queryType,
+      beginTime: window.beginTime,
+      endTime: window.endTime,
+      treeName: parsed.treeName || undefined,
+      limit: parsed.limit,
+    });
+
+    await recordAuditLog({
+      actor,
+      tenantId: tenant.id,
+      action: 'runs.search',
+      ...(parsed.queryType === 'trackingId'
+        ? { trackingId: parsed.query }
+        : { targetIdentifier: parsed.query }),
+      treeName: parsed.treeName || undefined,
+    });
+
+    return NextResponse.json(
+      {
+        runs,
+        window: {
+          beginTime: window.beginTime,
+          endTime: window.endTime,
+        },
+      },
+      { status: 200 },
+    );
+  } catch (err) {
+    return handleAicRouteError(err);
+  }
+}

@@ -1,0 +1,341 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exportJWK, generateKeyPair } from 'jose';
+import { createFakeAicDb } from '../helpers/fake-aic-db';
+import { users } from '@/db/schema';
+import { encryptSecret, hashTarget } from '@/lib/crypto/secrets';
+import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
+import { clearAccessTokenCache } from '@/lib/aic/auth';
+
+const mockCookieStore = {
+  get: vi.fn<(name: string) => { value: string } | undefined>(),
+};
+
+const mockDnsLookup = vi.fn<
+  (hostname: string, options?: unknown) => Promise<Array<{ address: string; family: number }>>
+>();
+
+let fakeDbBundle = createFakeAicDb();
+
+vi.mock('next/headers', () => ({
+  cookies: async () => mockCookieStore,
+}));
+
+vi.mock('@/db', () => ({
+  getDb: () => fakeDbBundle.db,
+}));
+
+vi.mock('node:dns/promises', () => ({
+  default: {
+    lookup: (...args: [string, unknown?]) => mockDnsLookup(...args),
+  },
+  lookup: (...args: [string, unknown?]) => mockDnsLookup(...args),
+}));
+
+import { POST as searchRunsPost } from '@/app/api/tenants/[id]/runs/search/route';
+import { GET as runTraceGet } from '@/app/api/tenants/[id]/runs/[trackingId]/route';
+
+const TENANT_ID = '11111111-1111-4111-8111-111111111111';
+
+async function loginAs(role: 'iam_engineer' | 'tier2_support', email: string) {
+  const [user] = await fakeDbBundle.db
+    .insert(users)
+    .values({
+      email,
+      name: role === 'iam_engineer' ? 'IAM Engineer' : 'Tier 2 Agent',
+      passwordHash: 'scrypt:salt:hash',
+      role,
+    })
+    .returning();
+
+  const { token } = await createSession(user.id);
+  mockCookieStore.get.mockImplementation((name) =>
+    name === SESSION_COOKIE_NAME ? { value: token } : undefined,
+  );
+  return user;
+}
+
+async function seedTenant() {
+  const { privateKey } = await generateKeyPair('RS256', { extractable: true });
+  const jwk = await exportJWK(privateKey);
+
+  fakeDbBundle.state.tenants.push({
+    id: TENANT_ID,
+    name: 'Chico Dev Tenant',
+    fqdn: 'openam-chico.forgeblocks.com',
+    realm: 'alpha',
+    service_account_id: 'sa-uuid-1234',
+    service_account_jwk_enc: encryptSecret(JSON.stringify(jwk)),
+    log_api_key: 'log-key-abc',
+    log_api_secret_enc: encryptSecret('log-secret-xyz'),
+    managed_user_object: 'alpha_user',
+    username_attribute: 'userName',
+    email_attribute: 'mail',
+    is_active: true,
+    schedule_json: null,
+    created_by: null,
+    created_at: new Date(),
+    updated_at: new Date(),
+  });
+}
+
+describe('Run search & trace API routes', () => {
+  const originalKey = process.env.TENANT_ENCRYPTION_KEY;
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(async () => {
+    process.env.TENANT_ENCRYPTION_KEY =
+      '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef';
+    clearAccessTokenCache();
+    fakeDbBundle = createFakeAicDb();
+    mockCookieStore.get.mockReset();
+    mockCookieStore.get.mockReturnValue(undefined);
+    mockDnsLookup.mockReset();
+    mockDnsLookup.mockResolvedValue([{ address: '34.120.10.5', family: 4 }]);
+    await seedTenant();
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    if (originalKey === undefined) {
+      delete process.env.TENANT_ENCRYPTION_KEY;
+    } else {
+      process.env.TENANT_ENCRYPTION_KEY = originalKey;
+    }
+    vi.restoreAllMocks();
+  });
+
+  it('rejects unauthenticated requests with 401 and invalid trackingId params with 400', async () => {
+    const s401 = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'alice' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(s401.status).toBe(401);
+
+    const t401 = await runTraceGet(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-1`),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-1' }) },
+    );
+    expect(t401.status).toBe(401);
+
+    await loginAs('tier2_support', 'tier2@example.com');
+    const fetchSpy = vi.fn().mockResolvedValue(new Response('{}', { status: 200 }));
+    globalThis.fetch = fetchSpy as typeof fetch;
+
+    for (const bad of ['..', '%2e%2e', '.', '', 'a%2fb', 'a%5cb', 'a%3fb', 'a%23b']) {
+      const res = await runTraceGet(
+        new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/${bad || 'empty'}`),
+        { params: Promise.resolve({ id: TENANT_ID, trackingId: bad }) },
+      );
+      expect(res.status).toBe(400);
+    }
+    expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it('POST /runs/search returns runs, rejects >7d windows with 400, hashes audit target, and maps asleep 502 to 503', async () => {
+    await loginAs('tier2_support', 'tier2@example.com');
+
+    const badWindowRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query: 'alice',
+          beginTime: '2026-12-01T00:00:00.000Z',
+          endTime: '2026-12-09T00:00:00.000Z',
+        }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(badWindowRes.status).toBe(400);
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname.includes('/openidm/managed/alpha_user')) {
+        return new Response(
+          JSON.stringify({
+            result: [{ _id: 'u-1', userName: 'alice', mail: 'alice@example.com' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/monitoring/logs') {
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-07T09:00:00.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-1',
+                  trackingIds: ['trk-abc'],
+                  principal: ['alice'],
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'Login' } }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    const okRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          query: 'Alice@Example.com',
+          queryType: 'user',
+          beginTime: '2026-12-07T00:00:00.000Z',
+          endTime: '2026-12-07T12:00:00.000Z',
+        }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(okRes.status).toBe(200);
+    const body = await okRes.json();
+    expect(body.runs).toHaveLength(1);
+    expect(body.runs[0].trackingId).toBe('trk-abc');
+
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
+    expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
+      action: 'runs.search',
+      tenant_id: TENANT_ID,
+      target_hash: hashTarget('Alice@Example.com'),
+    });
+    expect(JSON.stringify(fakeDbBundle.state.auditLogs[0]).toLowerCase()).not.toContain('alice');
+
+    // Sleeping tenant -> 503 TENANT_ASLEEP
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValue(new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+
+    const asleepRes = await searchRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/search`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: 'trk-abc', queryType: 'trackingId' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(asleepRes.status).toBe(503);
+    expect(await asleepRes.json()).toMatchObject({ code: 'TENANT_ASLEEP', httpStatus: 502 });
+  });
+
+  it('GET /runs/[trackingId] enforces RBAC redaction for tier2_support vs iam_engineer and logs non-PII audit entry', async () => {
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        const source = parsed.searchParams.get('source');
+        if (source === 'am-authentication') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T09:00:00.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-NODE-LOGIN-COMPLETED',
+                    transactionId: 'tx-1',
+                    trackingIds: ['trk-123'],
+                    principal: ['alice'],
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'ComplexLogin',
+                          nodeId: 'n1',
+                          displayName: 'Risk',
+                          nodeType: 'ScriptedDecisionNode',
+                          nodeOutcome: 'Error',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  timestamp: '2026-12-07T09:00:01.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-TREE-LOGIN-COMPLETED',
+                    transactionId: 'tx-1',
+                    trackingIds: ['trk-123'],
+                    principal: ['alice'],
+                    result: 'FAILED',
+                    entries: [{ info: { treeName: 'ComplexLogin' } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-07T09:00:00.500Z',
+                source: 'am-everything',
+                payload: {
+                  level: 'ERROR',
+                  transactionId: 'tx-1',
+                  message: 'Script failed',
+                  exception:
+                    'javax.script.ScriptException: SecretBug\n\tat org.forgerock.openam.Script.eval(Script.java:55)',
+                  internalToken: 'RAW_PAYLOAD_SECRET',
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not Found', { status: 404 });
+    }) as typeof fetch;
+
+    await loginAs('tier2_support', 'tier2@example.com');
+    const tier2Res = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(tier2Res.status).toBe(200);
+    const tier2Body = await tier2Res.json();
+    expect(tier2Body.trace.redactedForRole).toBe('tier2_support');
+    expect(JSON.stringify(tier2Body)).not.toContain('RAW_PAYLOAD_SECRET');
+    expect(JSON.stringify(tier2Body)).not.toContain('Script.java:55');
+
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
+    expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
+      action: 'runs.trace',
+      tracking_id: 'trk-123',
+      tree_name: 'ComplexLogin',
+    });
+    expect(JSON.stringify(fakeDbBundle.state.auditLogs[0])).not.toContain('alice');
+
+    await loginAs('iam_engineer', 'eng@example.com');
+    const engRes = await runTraceGet(
+      new Request(
+        `http://localhost:3000/api/tenants/${TENANT_ID}/runs/trk-123?beginTime=2026-12-07T08:00:00.000Z&endTime=2026-12-07T10:00:00.000Z`,
+      ),
+      { params: Promise.resolve({ id: TENANT_ID, trackingId: 'trk-123' }) },
+    );
+    expect(engRes.status).toBe(200);
+    const engBody = await engRes.json();
+    expect(engBody.trace.redactedForRole).toBe('iam_engineer');
+    expect(JSON.stringify(engBody)).toContain('RAW_PAYLOAD_SECRET');
+    expect(JSON.stringify(engBody)).toContain('Script.java:55');
+  });
+});

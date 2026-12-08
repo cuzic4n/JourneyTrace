@@ -1,0 +1,291 @@
+import { AicApiError, assertSafePathSegment } from '@/lib/aic/errors';
+import { aicFetch } from '@/lib/aic/http';
+import { escapeCrestFilterValue, resolveUser } from '@/lib/aic/users';
+import { HttpRequestError } from '@/lib/auth/rbac';
+import type { TenantWithSecrets } from '@/lib/tenants/repository';
+import { chunkTimeWindow, resolveTimeWindow, type TimeWindowChunk } from './chunker';
+import {
+  reconstructRunTrace,
+  redactTraceForRole,
+  summarizeRunsFromAuthEvents,
+  type RawAicLogEvent,
+} from './correlator';
+import type {
+  GetRunTraceParams,
+  JourneyRunSummary,
+  JourneyTrace,
+  LogProvider,
+  SearchRunsParams,
+} from './provider';
+
+export const MAX_LOG_PAGES = 5;
+export const DEFAULT_LOG_PAGE_SIZE = 1000;
+const TRANSACTION_BATCH_SIZE = 20;
+const DEBUG_WINDOW_PAD_MS = 5 * 60 * 1000;
+const AM_TX_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}-\d+$/i;
+
+function assertLogCredentials(tenant: TenantWithSecrets): void {
+  if (!tenant.logApiKey?.trim() || !tenant.logApiSecret?.trim()) {
+    throw new HttpRequestError(
+      400,
+      'Tenant Log API key and secret are required',
+      'MISSING_LOG_CREDENTIALS',
+    );
+  }
+}
+
+function buildSingleOrGroupFilter(clauses: string[]): string {
+  if (clauses.length === 1) {
+    return clauses[0];
+  }
+  return `(${clauses.join(' or ')})`;
+}
+
+async function queryMonitoringLogs(
+  tenant: TenantWithSecrets,
+  source: 'am-authentication' | 'am-everything',
+  chunk: TimeWindowChunk,
+  queryFilter: string,
+): Promise<RawAicLogEvent[]> {
+  assertLogCredentials(tenant);
+
+  const collected: RawAicLogEvent[] = [];
+  let cookie = '';
+
+  for (let page = 0; page < MAX_LOG_PAGES; page++) {
+    const params = new URLSearchParams({
+      source,
+      beginTime: chunk.beginTime,
+      endTime: chunk.endTime,
+      _queryFilter: queryFilter,
+      _pageSize: String(DEFAULT_LOG_PAGE_SIZE),
+    });
+    if (cookie) {
+      params.set('_pagedResultsCookie', cookie);
+    }
+
+    const res = await aicFetch(tenant, `/monitoring/logs?${params.toString()}`, {
+      method: 'GET',
+      headers: {
+        'x-api-key': tenant.logApiKey,
+        'x-api-secret': tenant.logApiSecret,
+      },
+    });
+
+    let data: {
+      result?: unknown[];
+      pagedResultsCookie?: string | null;
+    };
+    try {
+      data = (await res.json()) as {
+        result?: unknown[];
+        pagedResultsCookie?: string | null;
+      };
+    } catch {
+      throw new AicApiError(502, 'PingOne AIC returned invalid JSON from /monitoring/logs', 'AIC_INVALID_RESPONSE');
+    }
+
+    const items = Array.isArray(data.result) ? data.result : [];
+    for (const item of items) {
+      if (item && typeof item === 'object' && !Array.isArray(item)) {
+        collected.push(item as RawAicLogEvent);
+      } else if (typeof item === 'string') {
+        collected.push({ payload: item });
+      }
+    }
+
+    cookie = typeof data.pagedResultsCookie === 'string' ? data.pagedResultsCookie.trim() : '';
+    if (!cookie) {
+      break;
+    }
+  }
+
+  return collected;
+}
+
+function extractEventTimeMs(event: RawAicLogEvent): number | null {
+  const payload =
+    event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+      ? (event.payload as Record<string, unknown>)
+      : event;
+  const rawTs = payload.timestamp ?? event.timestamp;
+  if (typeof rawTs === 'number' && Number.isFinite(rawTs)) {
+    return rawTs;
+  }
+  if (typeof rawTs === 'string' && rawTs.trim()) {
+    const parsed = Date.parse(rawTs.trim());
+    return Number.isFinite(parsed) ? parsed : null;
+  }
+  return null;
+}
+
+function computeDebugChunks(
+  authEvents: RawAicLogEvent[],
+  fallbackChunks: TimeWindowChunk[],
+): TimeWindowChunk[] {
+  const timestamps = authEvents
+    .map(extractEventTimeMs)
+    .filter((ms): ms is number => ms !== null);
+
+  if (timestamps.length === 0 || fallbackChunks.length === 0) {
+    return fallbackChunks;
+  }
+
+  const outerBeginMs = Date.parse(fallbackChunks[0].beginTime);
+  const outerEndMs = Date.parse(fallbackChunks[fallbackChunks.length - 1].endTime);
+  const minMs = Math.max(outerBeginMs, Math.min(...timestamps) - DEBUG_WINDOW_PAD_MS);
+  const maxMs = Math.min(outerEndMs, Math.max(...timestamps) + DEBUG_WINDOW_PAD_MS);
+
+  if (maxMs <= minMs) {
+    return fallbackChunks;
+  }
+
+  return chunkTimeWindow(minMs, maxMs);
+}
+
+/**
+ * Two-pass PingOne AIC `/monitoring/logs` provider implementing Pass 1 user resolution +
+ * chunked `am-authentication` discovery and Pass 2 `trackingId` + `transactionId` trace
+ * reconstruction with RBAC redaction.
+ */
+export class AicLogProvider implements LogProvider {
+  constructor(private readonly tenant: TenantWithSecrets) {}
+
+  private async buildPass1Filter(
+    query: string,
+    queryType: SearchRunsParams['queryType'] = 'auto',
+  ): Promise<string> {
+    const escaped = escapeCrestFilterValue(query);
+
+    if (queryType === 'trackingId') {
+      return `/payload/trackingIds eq "${escaped}"`;
+    }
+
+    if (queryType === 'transactionId') {
+      return `/payload/transactionId eq "${escaped}"`;
+    }
+
+    if (queryType === 'auto' && !query.includes('@') && AM_TX_ID_RE.test(query)) {
+      return `/payload/transactionId eq "${escaped}"`;
+    }
+
+    const resolved = await resolveUser(this.tenant, query);
+    if (resolved) {
+      const identifiers = Array.from(
+        new Set([resolved.userName, resolved.id].filter((v) => Boolean(v?.trim()))),
+      );
+      if (identifiers.length > 0) {
+        return buildSingleOrGroupFilter(
+          identifiers.map((id) => `/payload/principal eq "${escapeCrestFilterValue(id)}"`),
+        );
+      }
+    }
+
+    if (queryType === 'user' || query.includes('@')) {
+      return `/payload/principal eq "${escaped}"`;
+    }
+
+    return buildSingleOrGroupFilter([
+      `/payload/principal eq "${escaped}"`,
+      `/payload/trackingIds eq "${escaped}"`,
+      `/payload/transactionId eq "${escaped}"`,
+    ]);
+  }
+
+  async searchRuns(params: SearchRunsParams): Promise<JourneyRunSummary[]> {
+    const trimmedQuery = params.query?.trim() ?? '';
+    if (!trimmedQuery) {
+      throw new HttpRequestError(400, 'Search query is required', 'INVALID_SEARCH_QUERY');
+    }
+
+    const { chunks } = resolveTimeWindow({
+      beginTime: params.beginTime,
+      endTime: params.endTime,
+    });
+
+    const queryFilter = await this.buildPass1Filter(trimmedQuery, params.queryType);
+    const allAuthEvents: RawAicLogEvent[] = [];
+
+    for (const chunk of chunks) {
+      const events = await queryMonitoringLogs(
+        this.tenant,
+        'am-authentication',
+        chunk,
+        queryFilter,
+      );
+      allAuthEvents.push(...events);
+    }
+
+    let runs = summarizeRunsFromAuthEvents(allAuthEvents);
+
+    const treeFilter = params.treeName?.trim();
+    if (treeFilter) {
+      runs = runs.filter((run) => run.treeName === treeFilter);
+    }
+
+    if (params.limit && params.limit > 0) {
+      runs = runs.slice(0, params.limit);
+    }
+
+    return runs;
+  }
+
+  async getRunTrace(params: GetRunTraceParams): Promise<JourneyTrace> {
+    const cleanTrackingId = assertSafePathSegment(
+      params.trackingId,
+      'Tracking ID',
+      'INVALID_TRACKING_ID',
+    );
+    const { chunks } = resolveTimeWindow({
+      beginTime: params.beginTime,
+      endTime: params.endTime,
+    });
+
+    const authFilter = `/payload/trackingIds eq "${escapeCrestFilterValue(cleanTrackingId)}"`;
+    const authEvents: RawAicLogEvent[] = [];
+
+    for (const chunk of chunks) {
+      const events = await queryMonitoringLogs(
+        this.tenant,
+        'am-authentication',
+        chunk,
+        authFilter,
+      );
+      authEvents.push(...events);
+    }
+
+    if (authEvents.length === 0) {
+      throw new HttpRequestError(404, 'Journey run not found', 'RUN_NOT_FOUND');
+    }
+
+    const preliminary = reconstructRunTrace(authEvents, [], {
+      trackingId: cleanTrackingId,
+    });
+    const txIds = preliminary.run.transactionIds;
+    const debugEvents: RawAicLogEvent[] = [];
+
+    if (txIds.length > 0) {
+      const debugChunks = computeDebugChunks(authEvents, chunks);
+      for (let i = 0; i < txIds.length; i += TRANSACTION_BATCH_SIZE) {
+        const batch = txIds.slice(i, i + TRANSACTION_BATCH_SIZE);
+        const txFilter = buildSingleOrGroupFilter(
+          batch.map((tx) => `/payload/transactionId eq "${escapeCrestFilterValue(tx)}"`),
+        );
+        for (const chunk of debugChunks) {
+          const logs = await queryMonitoringLogs(
+            this.tenant,
+            'am-everything',
+            chunk,
+            txFilter,
+          );
+          debugEvents.push(...logs);
+        }
+      }
+    }
+
+    const rawTrace = reconstructRunTrace(authEvents, debugEvents, {
+      trackingId: cleanTrackingId,
+    });
+    return redactTraceForRole(rawTrace, params.role);
+  }
+}

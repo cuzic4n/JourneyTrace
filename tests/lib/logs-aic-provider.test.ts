@@ -1,0 +1,337 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { exportJWK, generateKeyPair } from 'jose';
+import type { TenantWithSecrets } from '@/lib/tenants/repository';
+
+const mockDnsLookup = vi.fn<
+  (hostname: string, options?: unknown) => Promise<Array<{ address: string; family: number }>>
+>();
+
+vi.mock('node:dns/promises', () => ({
+  default: {
+    lookup: (...args: [string, unknown?]) => mockDnsLookup(...args),
+  },
+  lookup: (...args: [string, unknown?]) => mockDnsLookup(...args),
+}));
+
+import { clearAccessTokenCache } from '@/lib/aic/auth';
+import { AicTenantAsleepError } from '@/lib/aic/errors';
+import { HttpRequestError } from '@/lib/auth/rbac';
+import { AicLogProvider, MAX_LOG_PAGES } from '@/lib/logs/aic-provider';
+
+async function makeTenant(overrides?: Partial<TenantWithSecrets>): Promise<TenantWithSecrets> {
+  const { privateKey } = await generateKeyPair('RS256', { extractable: true });
+  const jwk = await exportJWK(privateKey);
+  return {
+    id: '11111111-1111-4111-8111-111111111111',
+    name: 'Chico Dev Tenant',
+    fqdn: 'openam-chico.forgeblocks.com',
+    realm: 'alpha',
+    serviceAccountId: 'sa-uuid-1234',
+    serviceAccountJwk: JSON.stringify(jwk),
+    logApiKey: 'log-key-abc',
+    logApiSecret: 'log-secret-xyz',
+    managedUserObject: 'alpha_user',
+    usernameAttribute: 'userName',
+    emailAttribute: 'mail',
+    isActive: true,
+    schedule: null,
+    createdBy: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides,
+  };
+}
+
+describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)', () => {
+  const originalFetch = globalThis.fetch;
+
+  beforeEach(() => {
+    clearAccessTokenCache();
+    mockDnsLookup.mockReset();
+    mockDnsLookup.mockResolvedValue([{ address: '34.120.10.5', family: 4 }]);
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it('Pass 1 resolves user, escapes CREST filter, chunks >24h windows, sends x-api-key/secret, and caps pagination at 5 pages', async () => {
+    const tenant = await makeTenant();
+    const logUrls: URL[] = [];
+    const seenAuthHeaders: Array<{ key: string | null; secret: string | null; auth: string | null }> = [];
+    let pageCalls = 0;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname.includes('/openidm/managed/alpha_user')) {
+        return new Response(
+          JSON.stringify({
+            result: [{ _id: 'idm-id-77', userName: 'alice"admin', mail: 'alice@example.com' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/monitoring/logs') {
+        logUrls.push(parsed);
+        const headers = new Headers(init?.headers);
+        seenAuthHeaders.push({
+          key: headers.get('x-api-key'),
+          secret: headers.get('x-api-secret'),
+          auth: headers.get('authorization'),
+        });
+
+        pageCalls++;
+        const chunkIndex = parsed.searchParams.get('beginTime')?.startsWith('2026-12-01') ? 1 : 2;
+        if (chunkIndex === 1) {
+          // Always return a pagedResultsCookie to verify the 5-page cap stops pagination
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-01T12:00:00.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-NODE-LOGIN-COMPLETED',
+                    transactionId: `tx-p${pageCalls}`,
+                    trackingIds: ['trk-paginated'],
+                    principal: ['alice"admin'],
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'Login',
+                          nodeId: `n-${pageCalls}`,
+                          displayName: `Node ${pageCalls}`,
+                          nodeType: 'DataStoreDecisionNode',
+                          nodeOutcome: 'true',
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+              pagedResultsCookie: `cookie-${pageCalls}`,
+            }),
+            { status: 200 },
+          );
+        }
+
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-02T01:00:00.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-final',
+                  trackingIds: ['trk-paginated'],
+                  principal: ['alice"admin'],
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'Login' } }],
+                },
+              },
+            ],
+            pagedResultsCookie: null,
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const runs = await provider.searchRuns({
+      query: 'alice"admin',
+      queryType: 'user',
+      beginTime: '2026-12-01T00:00:00.000Z',
+      endTime: '2026-12-02T12:00:00.000Z', // 36h -> 2 chunks
+    });
+
+    expect(runs).toHaveLength(1);
+    expect(runs[0].trackingId).toBe('trk-paginated');
+    expect(runs[0].status).toBe('success');
+
+    // Chunk 1 hit 5-page cap, Chunk 2 took 1 page => 6 total log calls
+    expect(logUrls).toHaveLength(MAX_LOG_PAGES + 1);
+    for (const h of seenAuthHeaders) {
+      expect(h.key).toBe('log-key-abc');
+      expect(h.secret).toBe('log-secret-xyz');
+      expect(h.auth).toBeNull();
+    }
+
+    const firstFilter = logUrls[0].searchParams.get('_queryFilter');
+    expect(firstFilter).toBe(
+      '(/payload/principal eq "alice\\"admin" or /payload/principal eq "idm-id-77")',
+    );
+    expect(logUrls[0].searchParams.get('source')).toBe('am-authentication');
+    expect(logUrls[1].searchParams.get('_pagedResultsCookie')).toBe('cookie-1');
+  });
+
+  it('Pass 2 recovers pre-username am-authentication nodes and correlates am-everything logs with role redaction', async () => {
+    const tenant = await makeTenant();
+    const seenFilters: Array<{ source: string | null; filter: string | null }> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        const source = parsed.searchParams.get('source');
+        const filter = parsed.searchParams.get('_queryFilter');
+        seenFilters.push({ source, filter });
+
+        if (source === 'am-authentication') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T08:00:00.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-NODE-LOGIN-COMPLETED',
+                    transactionId: 'tx-pre',
+                    trackingIds: ['trk-pass2'],
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'ComplexLoginJourney',
+                          nodeId: 'page-node',
+                          displayName: 'Username Page',
+                          nodeType: 'PageNode',
+                          nodeOutcome: 'outcome',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  timestamp: '2026-12-07T08:00:02.000Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-NODE-LOGIN-COMPLETED',
+                    transactionId: 'tx-risk',
+                    trackingIds: ['trk-pass2'],
+                    principal: ['alice'],
+                    entries: [
+                      {
+                        info: {
+                          treeName: 'ComplexLoginJourney',
+                          nodeId: 'script-node',
+                          displayName: 'RiskCheck',
+                          nodeType: 'ScriptedDecisionNode',
+                          nodeOutcome: 'Error',
+                        },
+                      },
+                    ],
+                  },
+                },
+                {
+                  timestamp: '2026-12-07T08:00:02.100Z',
+                  source: 'am-authentication',
+                  payload: {
+                    eventName: 'AM-TREE-LOGIN-COMPLETED',
+                    transactionId: 'tx-risk',
+                    trackingIds: ['trk-pass2'],
+                    principal: ['alice'],
+                    result: 'FAILED',
+                    entries: [{ info: { treeName: 'ComplexLoginJourney' } }],
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+
+        if (source === 'am-everything') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-07T08:00:01.950Z',
+                  type: 'application/json',
+                  source: 'am-everything',
+                  payload: {
+                    level: 'ERROR',
+                    transactionId: 'tx-risk',
+                    message: 'Risk script failed',
+                    exception:
+                      'javax.script.ScriptException: Boom\n\tat org.forgerock.openam.scripting.Eval.run(Eval.java:10)',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const tier2Trace = await provider.getRunTrace({
+      trackingId: 'trk-pass2',
+      role: 'tier2_support',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+    });
+
+    expect(seenFilters[0]).toEqual({
+      source: 'am-authentication',
+      filter: '/payload/trackingIds eq "trk-pass2"',
+    });
+    expect(seenFilters[1]).toEqual({
+      source: 'am-everything',
+      filter: '(/payload/transactionId eq "tx-pre" or /payload/transactionId eq "tx-risk")',
+    });
+
+    expect(tier2Trace.steps).toHaveLength(3);
+    expect(tier2Trace.steps[0].nodeId).toBe('page-node');
+    expect(tier2Trace.steps[1].debugLogs).toHaveLength(1);
+    expect('rawPayload' in tier2Trace.steps[1].debugLogs[0]).toBe(false);
+    expect(tier2Trace.steps[1].debugLogs[0].message).not.toContain('Eval.java:10');
+
+    const engTrace = await provider.getRunTrace({
+      trackingId: 'trk-pass2',
+      role: 'iam_engineer',
+      beginTime: '2026-12-07T07:00:00.000Z',
+      endTime: '2026-12-07T09:00:00.000Z',
+    });
+    expect(engTrace.steps[1].debugLogs[0].rawPayload).toBeDefined();
+    expect(engTrace.steps[1].debugLogs[0].message).toContain('Eval.java:10');
+  });
+
+  it('propagates AicTenantAsleepError on 502 from /monitoring/logs and throws 404 when trackingId has no events', async () => {
+    const tenant = await makeTenant();
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('Bad Gateway', { status: 502 })) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    await expect(
+      provider.searchRuns({
+        query: 'trk-1',
+        queryType: 'trackingId',
+        beginTime: '2026-12-07T00:00:00.000Z',
+        endTime: '2026-12-07T01:00:00.000Z',
+      }),
+    ).rejects.toBeInstanceOf(AicTenantAsleepError);
+
+    globalThis.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ result: [] }), { status: 200 })) as typeof fetch;
+
+    await expect(
+      provider.getRunTrace({
+        trackingId: 'trk-missing',
+        role: 'iam_engineer',
+        beginTime: '2026-12-07T00:00:00.000Z',
+        endTime: '2026-12-07T01:00:00.000Z',
+      }),
+    ).rejects.toSatisfy((err: unknown) => err instanceof HttpRequestError && err.status === 404);
+  });
+});
