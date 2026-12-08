@@ -34,6 +34,12 @@ export interface ResolvedAicUser {
 }
 
 const MFA_FACTORS: readonly MfaFactorType[] = ['webauthn', 'oath', 'push', 'bound'];
+const MFA_FACTOR_PATH_SEGMENT: Record<MfaFactorType, string> = {
+  webauthn: 'webauthn',
+  oath: 'oath',
+  push: 'push',
+  bound: 'binding',
+};
 const SAFE_OBJECT_NAME_RE = /^[a-zA-Z0-9_-]+$/;
 const SAFE_ATTRIBUTE_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]*$/;
 
@@ -181,13 +187,15 @@ async function fetch2faFactorDevices(
 ): Promise<{ notFound: boolean; devices: SafeMfaDevice[] }> {
   const realm = assertSafePathSegment(tenant.realm?.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM');
   const safeLookupId = assertSafePathSegment(lookupId, 'User ID', 'INVALID_USER_ID');
-  const path = `${amRealmBasePath(realm)}/users/${encodeURIComponent(safeLookupId)}/devices/2fa/${factor}`;
+  const factorPath = MFA_FACTOR_PATH_SEGMENT[factor];
+  const path = `${amRealmBasePath(realm)}/users/${encodeURIComponent(safeLookupId)}/devices/2fa/${factorPath}?_queryFilter=true`;
 
   try {
     const res = await aicFetch(tenant, path, {
       method: 'GET',
       headers: {
         authorization: `Bearer ${token}`,
+        'accept-api-version': 'resource=1.0',
       },
     });
     const payload = (await res.json()) as { result?: unknown } | unknown[];

@@ -184,7 +184,7 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
           { status: 200 },
         );
       }
-      if (url.includes('/devices/2fa/bound')) {
+      if (url.includes('/devices/2fa/binding')) {
         return new Response(
           JSON.stringify({
             result: [
@@ -204,10 +204,10 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
 
     const snapshot = await getUserSnapshot(tenant, 'user-123');
 
-    expect(calledUrls.some((u) => u.includes('/devices/2fa/webauthn'))).toBe(true);
-    expect(calledUrls.some((u) => u.includes('/devices/2fa/oath'))).toBe(true);
-    expect(calledUrls.some((u) => u.includes('/devices/2fa/push'))).toBe(true);
-    expect(calledUrls.some((u) => u.includes('/devices/2fa/bound'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/devices/2fa/webauthn?_queryFilter=true'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/devices/2fa/oath?_queryFilter=true'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/devices/2fa/push?_queryFilter=true'))).toBe(true);
+    expect(calledUrls.some((u) => u.includes('/devices/2fa/binding?_queryFilter=true'))).toBe(true);
 
     expect(snapshot.id).toBe('user-123');
     expect(snapshot.userName).toBe('alice');
