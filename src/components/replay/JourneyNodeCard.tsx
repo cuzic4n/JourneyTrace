@@ -4,6 +4,7 @@ import { createContext, memo, useContext } from 'react';
 import { Handle, Position, type NodeProps } from '@xyflow/react';
 import {
   AlertOctagon,
+  AlertTriangle,
   BellRing,
   CheckCircle2,
   Code2,
@@ -109,6 +110,8 @@ const STATE_CONTAINER_STYLES: Record<NodeVisualState, string> = {
     'border-emerald-500 bg-emerald-50/85 shadow-sm dark:border-emerald-500/80 dark:bg-emerald-950/35',
   retried:
     'border-amber-500 bg-amber-50/90 shadow-sm dark:border-amber-500/80 dark:bg-amber-950/35',
+  exception:
+    'border-orange-500 bg-orange-50/95 ring-2 ring-orange-500/35 shadow-md dark:border-orange-400 dark:bg-orange-950/45 dark:ring-orange-400/30',
   failed:
     'border-rose-500 bg-rose-50/90 shadow-sm dark:border-rose-500/85 dark:bg-rose-950/45',
   untraversed:
@@ -120,6 +123,7 @@ const STATIC_STATE_STYLES: Record<'start' | 'success' | 'failure', Record<NodeVi
     active: 'border-blue-600 bg-blue-600 text-white ring-4 ring-blue-500/30',
     completed: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
     retried: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
+    exception: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
     failed: 'border-emerald-600 bg-emerald-600 text-white shadow-sm',
     untraversed:
       'border-slate-300 bg-slate-100 text-slate-700 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200',
@@ -128,6 +132,7 @@ const STATIC_STATE_STYLES: Record<'start' | 'success' | 'failure', Record<NodeVi
     active: 'border-blue-600 bg-emerald-600 text-white ring-4 ring-blue-500/35',
     completed: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
     retried: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
+    exception: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
     failed: 'border-emerald-600 bg-emerald-600 text-white shadow-md',
     untraversed:
       'border-emerald-300 bg-emerald-50 text-emerald-800 opacity-75 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300',
@@ -136,6 +141,7 @@ const STATIC_STATE_STYLES: Record<'start' | 'success' | 'failure', Record<NodeVi
     active: 'border-blue-500 bg-rose-600 text-white ring-4 ring-rose-500/35',
     completed: 'border-rose-600 bg-rose-600 text-white shadow-md',
     retried: 'border-rose-600 bg-rose-600 text-white shadow-md',
+    exception: 'border-rose-600 bg-rose-600 text-white shadow-md',
     failed: 'border-rose-600 bg-rose-600 text-white shadow-md',
     untraversed:
       'border-rose-300 bg-rose-50 text-rose-800 opacity-75 dark:border-rose-900 dark:bg-rose-950/40 dark:text-rose-300',
@@ -192,10 +198,15 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
   }
 
   const NodeIcon = getNodeIcon(data.nodeType);
+  const directExceptionCount = data.logExceptionCount ?? 0;
+  const nestedExceptionCount = data.nestedExceptionCount ?? 0;
+  const hasLogException = directExceptionCount > 0 || nestedExceptionCount > 0;
   const containerClass =
     data.visualState === 'active' && data.hasFailure
       ? 'border-rose-600 bg-rose-50/95 ring-4 ring-blue-500/35 shadow-lg dark:border-rose-400 dark:bg-rose-950/60 dark:ring-blue-400/30'
-      : STATE_CONTAINER_STYLES[data.visualState];
+      : data.visualState === 'active' && hasLogException
+        ? 'border-orange-600 bg-orange-50/95 ring-4 ring-blue-500/35 shadow-lg dark:border-orange-400 dark:bg-orange-950/60 dark:ring-blue-400/30'
+        : STATE_CONTAINER_STYLES[data.visualState];
 
   return (
     <div
@@ -216,13 +227,15 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
             className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
               data.hasFailure
                 ? 'bg-rose-100 text-rose-700 dark:bg-rose-900/70 dark:text-rose-200'
-                : data.visualState === 'active'
-                  ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/70 dark:text-blue-200'
-                  : data.visualState === 'retried'
-                    ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200'
-                    : data.visualState === 'completed'
-                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-200'
-                      : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
+                : hasLogException
+                  ? 'bg-orange-100 text-orange-700 dark:bg-orange-900/70 dark:text-orange-200'
+                  : data.visualState === 'active'
+                    ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/70 dark:text-blue-200'
+                    : data.visualState === 'retried'
+                      ? 'bg-amber-100 text-amber-800 dark:bg-amber-900/70 dark:text-amber-200'
+                      : data.visualState === 'completed'
+                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/70 dark:text-emerald-200'
+                        : 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300'
             }`}
           >
             <NodeIcon className="h-4 w-4" aria-hidden="true" />
@@ -242,6 +255,11 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
             className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400"
             aria-label="Node failed"
           />
+        ) : hasLogException ? (
+          <AlertTriangle
+            className="h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400"
+            aria-label="High-priority exception detected in logs"
+          />
         ) : null}
       </div>
 
@@ -249,6 +267,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
       {data.stepNumbers.length > 0 ||
       data.durationMs !== null ||
       data.isInferredCrash ||
+      hasLogException ||
       (data.hasFailure && Boolean(data.innerTreeName)) ||
       (data.lastOutcome && data.outcomes.length === 0) ? (
         <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
@@ -258,6 +277,30 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
               title="Uncaught exception thrown before this node completed"
             >
               Exception
+            </span>
+          ) : null}
+
+          {!data.isInferredCrash && directExceptionCount > 0 ? (
+            <span
+              className="inline-flex items-center rounded-md bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+              title="High-priority exception detected in node logs"
+            >
+              {directExceptionCount === 1 ? 'Exception' : `${directExceptionCount} Exceptions`}
+            </span>
+          ) : null}
+
+          {!data.isInferredCrash &&
+          !data.hasFailure &&
+          directExceptionCount === 0 &&
+          nestedExceptionCount > 0 &&
+          data.innerTreeName ? (
+            <span
+              className="inline-flex items-center rounded-md bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white"
+              title="High-priority exception detected inside this inner tree"
+            >
+              {nestedExceptionCount === 1
+                ? 'Inner Exception'
+                : `${nestedExceptionCount} Inner Exceptions`}
             </span>
           ) : null}
 
@@ -280,7 +323,9 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
                   ? 'bg-blue-600 text-white'
                   : data.hasFailure
                     ? 'bg-rose-600 text-white'
-                    : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                    : hasLogException
+                      ? 'bg-orange-700 text-white'
+                      : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
               }`}
               title={`Steps: ${data.stepNumbers.map((n) => `#${n}`).join(', ')}`}
             >
@@ -313,6 +358,18 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
               {formatOutcomeLabel(data.lastOutcome)}
             </span>
           ) : null}
+        </div>
+      ) : null}
+
+      {!data.isInferredCrash && hasLogException && data.exceptionSummary ? (
+        <div
+          className="mt-2 rounded-md border border-orange-300/90 bg-orange-100/80 px-2 py-1 text-[10px] leading-snug text-orange-950 dark:border-orange-800 dark:bg-orange-950/70 dark:text-orange-100"
+          title={data.exceptionSummary}
+        >
+          <span className="font-semibold uppercase tracking-wide text-orange-800 dark:text-orange-300">
+            Fix:{' '}
+          </span>
+          <span className="line-clamp-2 break-words font-mono">{data.exceptionSummary}</span>
         </div>
       ) : null}
 
@@ -360,7 +417,11 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
                 e.stopPropagation();
                 openInnerTree(data.innerTreeName!);
               }}
-              className="nodrag nopan inline-flex min-h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-blue-300 bg-blue-50 px-2 py-1 text-[11px] font-semibold text-blue-800 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70"
+              className={`nodrag nopan inline-flex min-h-7 w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                nestedExceptionCount > 0 && !data.hasFailure
+                  ? 'border-orange-400 bg-orange-100/80 text-orange-950 hover:bg-orange-200/80 dark:border-orange-700 dark:bg-orange-950/80 dark:text-orange-100 dark:hover:bg-orange-900/80'
+                  : 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700 dark:bg-blue-950/70 dark:text-blue-200 dark:hover:bg-blue-900/70'
+              }`}
             >
               <GitBranch className="h-3 w-3" aria-hidden="true" />
               <span>Open Inner Tree</span>

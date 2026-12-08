@@ -7,6 +7,7 @@ const CARD_BASE_HEIGHT = 96;
 const CARD_PAGE_HEADER_HEIGHT = 26;
 const CARD_PAGE_CHILD_ROW_HEIGHT = 26;
 const CARD_INNER_TREE_HEIGHT = 58;
+const CARD_EXCEPTION_CALLOUT_HEIGHT = 44;
 const CARD_OUTCOMES_HEADER_HEIGHT = 16;
 const CARD_OUTCOME_ROW_HEIGHT = 22;
 
@@ -39,6 +40,13 @@ export function estimateNodeDimensions(node: JourneyFlowNode): { width: number; 
   }
 
   let height = CARD_BASE_HEIGHT;
+  if (
+    !data.isInferredCrash &&
+    ((data.logExceptionCount ?? 0) > 0 || (data.nestedExceptionCount ?? 0) > 0) &&
+    data.exceptionSummary
+  ) {
+    height += CARD_EXCEPTION_CALLOUT_HEIGHT;
+  }
   if (data.pageChildren.length > 0) {
     height += CARD_PAGE_HEADER_HEIGHT + data.pageChildren.length * CARD_PAGE_CHILD_ROW_HEIGHT;
   }

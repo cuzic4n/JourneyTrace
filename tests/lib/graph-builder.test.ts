@@ -9,6 +9,7 @@ import {
   getOutcomeHandleId,
   inferCrashedNodeInBundle,
   resolveFailureTargetInBundle,
+  resolveLogExceptionTargetsInBundle,
   resolveNodeContextInBundle,
   resolveStepTargetInBundle,
   type JourneyNodeData,
@@ -808,5 +809,244 @@ describe('resolveStepTargetInBundle & playback inner-tree tracking', () => {
       stepNodeId: AIC_FAILURE_NODE_ID,
       isInferredCrash: true,
     });
+  });
+
+  it('bubbles WARN-level log exceptions on successful nodes up to both the node and enclosing inner-tree card', () => {
+    const { root, subTree } = buildBaselineCrashFixture();
+    const successWithExceptionTrace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: 'trk-warn-exception-success',
+        transactionIds: ['tx-ok-1'],
+        treeName: 'Baseline-Start',
+        principal: 'cuzic4n@gmail.com',
+        status: 'success',
+        startTime: '2026-12-08T20:12:19.187Z',
+        endTime: '2026-12-08T20:12:21.894Z',
+        durationMs: 2707,
+        lastNodeId: AIC_SUCCESS_NODE_ID,
+        lastNodeDisplayName: 'Success',
+      },
+      steps: [
+        {
+          index: 1,
+          timestamp: '2026-12-08T20:12:19.206Z',
+          durationFromPrevMs: 18,
+          nodeId: 'node-identify',
+          displayName: 'Identify Existing User',
+          nodeType: 'IdentifyExistingUserNode',
+          nodeOutcome: 'true',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 2,
+          timestamp: '2026-12-08T20:12:21.818Z',
+          durationFromPrevMs: 121,
+          nodeId: 'node-device-profile',
+          displayName: 'Device Profile Collector',
+          nodeType: 'DeviceProfileCollectorNode',
+          nodeOutcome: 'outcome',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 3,
+          timestamp: '2026-12-08T20:12:21.828Z',
+          durationFromPrevMs: 10,
+          nodeId: 'node-save-login',
+          displayName: 'Save Login',
+          nodeType: 'ScriptedDecisionNode',
+          nodeOutcome: 'true',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [
+            {
+              timestamp: '2026-12-08T20:12:21.827Z',
+              level: 'WARN',
+              source: 'org.forgerock.openam.scripting.api.identity.ScriptedIdentity',
+              logSource: 'am-core',
+              transactionId: 'tx-ok-1',
+              message:
+                'Exception persisting attribute\nMessage:Illegal arguments: One or more required arguments is null or empty\n\n\tat org.forgerock.openam.idrepo.ldap.DJLDAPv3Repo.newIdRepoException(DJLDAPv3Repo.java:3207)',
+            },
+            {
+              timestamp: '2026-12-08T20:12:21.828Z',
+              level: 'INFO',
+              source: 'audit',
+              logSource: 'am-authentication',
+              transactionId: 'tx-ok-1',
+              message: 'AM-NODE-LOGIN-COMPLETED',
+            },
+          ],
+        },
+        {
+          index: 4,
+          timestamp: '2026-12-08T20:12:21.857Z',
+          durationFromPrevMs: 29,
+          nodeId: 'node-increment-login',
+          displayName: 'Increment Login Count',
+          nodeType: 'IncrementLoginCountNode',
+          nodeOutcome: 'outcome',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 5,
+          timestamp: '2026-12-08T20:12:21.860Z',
+          durationFromPrevMs: 3,
+          nodeId: 'node-capture-activity',
+          displayName: 'Capture Activity',
+          nodeType: 'InnerTreeEvaluatorNode',
+          nodeOutcome: 'true',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+        {
+          index: 6,
+          timestamp: '2026-12-08T20:12:21.894Z',
+          durationFromPrevMs: 34,
+          nodeId: AIC_SUCCESS_NODE_ID,
+          displayName: 'Success',
+          nodeType: 'Success',
+          nodeOutcome: 'SUCCESSFUL',
+          transactionId: 'tx-ok-1',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    const subGraph = buildReactFlowGraph(subTree, successWithExceptionTrace, null, {
+      rootBundle: root,
+    });
+    const subNodes = new Map(subGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(subNodes.get('node-save-login')).toMatchObject({
+      visualState: 'exception',
+      hasFailure: false,
+      logExceptionCount: 1,
+      nestedExceptionCount: 0,
+    });
+    expect(subNodes.get('node-save-login')?.exceptionSummary).toContain(
+      'Exception persisting attribute',
+    );
+
+    const rootGraph = buildReactFlowGraph(root, successWithExceptionTrace, null, {
+      rootBundle: root,
+    });
+    const rootNodes = new Map(rootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(rootNodes.get('node-capture-activity')).toMatchObject({
+      visualState: 'exception',
+      hasFailure: false,
+      logExceptionCount: 0,
+      nestedExceptionCount: 1,
+    });
+    expect(rootNodes.get('node-capture-activity')?.exceptionSummary).toContain(
+      'Exception persisting attribute',
+    );
+
+    // Scrubbing before the exception step does not prematurely mark Save Login or Capture Activity
+    const earlySubGraph = buildReactFlowGraph(subTree, successWithExceptionTrace, 1, {
+      rootBundle: root,
+    });
+    const earlySubNodes = new Map(
+      earlySubGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(earlySubNodes.get('node-save-login')?.visualState).toBe('untraversed');
+    expect(earlySubNodes.get('node-save-login')?.logExceptionCount).toBe(0);
+
+    const earlyRootGraph = buildReactFlowGraph(root, successWithExceptionTrace, 1, {
+      rootBundle: root,
+    });
+    const earlyRootNodes = new Map(
+      earlyRootGraph.nodes.map((n) => [n.id, n.data as JourneyNodeData]),
+    );
+    expect(earlyRootNodes.get('node-capture-activity')?.nestedExceptionCount).toBe(0);
+
+    expect(resolveLogExceptionTargetsInBundle(root, successWithExceptionTrace)).toEqual([
+      expect.objectContaining({
+        nodeId: 'node-save-login',
+        canvasNodeId: 'node-save-login',
+        displayName: 'Save Login',
+        treeName: 'Baseline-CaptureActivity',
+        subTreePath: ['Baseline-CaptureActivity'],
+        enclosingInnerNodeIds: ['node-capture-activity'],
+        stepIndex: 2,
+        stepNumber: 3,
+        exceptionCount: 1,
+      }),
+    ]);
+  });
+
+  it('rolls up PageNode child collector exceptions onto the PageNode card and resolves canvasNodeId', () => {
+    const demoJourney = getDemoJourney('ComplexLoginJourney', 'iam_engineer')!;
+    const collectorExceptionTrace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: {
+        trackingId: 'trk-collector-ex',
+        transactionIds: ['tx-page-ex'],
+        treeName: 'ComplexLoginJourney',
+        principal: 'alice',
+        status: 'success',
+        startTime: '2026-12-08T18:00:00.000Z',
+        endTime: '2026-12-08T18:00:01.000Z',
+        durationMs: 1000,
+        lastNodeId: AIC_SUCCESS_NODE_ID,
+        lastNodeDisplayName: 'Success',
+      },
+      steps: [
+        {
+          index: 1,
+          timestamp: '2026-12-08T18:00:00.500Z',
+          durationFromPrevMs: 500,
+          nodeId: 'node-child-username',
+          displayName: 'Platform Username',
+          nodeType: 'ValidatedUsernameNode',
+          nodeOutcome: 'outcome',
+          transactionId: 'tx-page-ex',
+          loopCount: 1,
+          isFailure: false,
+          debugLogs: [
+            {
+              timestamp: '2026-12-08T18:00:00.495Z',
+              level: 'WARN',
+              source: 'am-core',
+              logSource: 'am-core',
+              transactionId: 'tx-page-ex',
+              message: 'ValidationException: Invalid username format',
+            },
+          ],
+        },
+      ],
+    };
+
+    const graph = buildReactFlowGraph(demoJourney, collectorExceptionTrace, null);
+    const nodesById = new Map(graph.nodes.map((n) => [n.id, n.data as JourneyNodeData]));
+    expect(nodesById.get('node-page-login')).toMatchObject({
+      visualState: 'exception',
+      logExceptionCount: 1,
+    });
+
+    expect(resolveLogExceptionTargetsInBundle(demoJourney, collectorExceptionTrace)).toEqual([
+      expect.objectContaining({
+        nodeId: 'node-child-username',
+        canvasNodeId: 'node-page-login',
+        treeName: 'ComplexLoginJourney',
+        subTreePath: [],
+        stepIndex: 0,
+        stepNumber: 1,
+        exceptionCount: 1,
+      }),
+    ]);
   });
 });

@@ -3,6 +3,7 @@ import type { UserSnapshot } from '@/lib/aic/users';
 import { canViewSensitiveDetails, type SessionUser } from '@/lib/auth/rbac';
 import { resolveNodeContextInBundle } from '@/lib/graph/builder';
 import { redactTraceForRole } from '@/lib/logs/correlator';
+import { getStepExceptionLogs, isExceptionDebugLog } from '@/lib/logs/exceptions';
 import type { JourneyTrace } from '@/lib/logs/provider';
 
 export interface DebuggerPromptContext {
@@ -64,8 +65,14 @@ export function buildDebuggerSystemPrompt(ctx: DebuggerPromptContext): string {
   const stepLines = safeTrace.steps.slice(0, MAX_PROMPT_STEPS).map((step) => {
     const outcomePart = step.nodeOutcome ? `outcome=${step.nodeOutcome}` : 'outcome=none';
     const failPart = step.isFailure ? ' [FAILURE]' : '';
+    const exceptionCount = getStepExceptionLogs(step).length;
+    const exceptionPart = exceptionCount > 0 ? ` [LOG EXCEPTION x${exceptionCount}]` : '';
     const retryPart = step.loopCount > 1 ? ` [retry #${step.loopCount}]` : '';
-    const logSummaries = step.debugLogs
+    const prioritizedLogs = [
+      ...step.debugLogs.filter(isExceptionDebugLog),
+      ...step.debugLogs.filter((log) => !isExceptionDebugLog(log)),
+    ];
+    const logSummaries = prioritizedLogs
       .slice(0, MAX_LOGS_PER_STEP_SUMMARY)
       .map(
         (log) =>
@@ -73,7 +80,7 @@ export function buildDebuggerSystemPrompt(ctx: DebuggerPromptContext): string {
       )
       .join('\n');
 
-    const header = `- Step #${step.index}: nodeId=${step.nodeId} ("${step.displayName}", type=${step.nodeType}, ${outcomePart}, +${step.durationFromPrevMs}ms, tx=${step.transactionId || 'n/a'}, ts=${step.timestamp})${failPart}${retryPart}`;
+    const header = `- Step #${step.index}: nodeId=${step.nodeId} ("${step.displayName}", type=${step.nodeType}, ${outcomePart}, +${step.durationFromPrevMs}ms, tx=${step.transactionId || 'n/a'}, ts=${step.timestamp})${failPart}${exceptionPart}${retryPart}`;
     return logSummaries ? `${header}\n${logSummaries}` : header;
   });
 

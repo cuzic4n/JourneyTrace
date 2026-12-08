@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react';
 import {
   AlertOctagon,
+  AlertTriangle,
   ChevronLeft,
   ChevronRight,
   GitBranch,
@@ -12,6 +13,7 @@ import {
   SkipBack,
   SkipForward,
 } from 'lucide-react';
+import { countTraceExceptionLogs, getStepExceptionLogs } from '@/lib/logs/exceptions';
 import type { JourneyTrace } from '@/lib/logs/provider';
 
 interface ReplayScrubberProps {
@@ -21,6 +23,9 @@ interface ReplayScrubberProps {
   activeTreeName?: string;
   failureTargetLabel?: string;
   onJumpToFailure?: () => void;
+  exceptionTargetLabel?: string;
+  exceptionTargetCount?: number;
+  onJumpToException?: () => void;
 }
 
 function formatDurationMs(ms: number): string {
@@ -46,6 +51,9 @@ export function ReplayScrubber({
   activeTreeName,
   failureTargetLabel,
   onJumpToFailure,
+  exceptionTargetLabel,
+  exceptionTargetCount,
+  onJumpToException,
 }: ReplayScrubberProps) {
   const [playback, setPlayback] = useState<{ trackingId: string; playing: boolean }>({
     trackingId: '',
@@ -60,6 +68,9 @@ export function ReplayScrubber({
   const steps = trace?.steps ?? [];
   const totalSteps = steps.length;
   const firstFailureIndex = steps.findIndex((s) => s.isFailure);
+  const { totalExceptions, affectedSteps } = countTraceExceptionLogs(trace);
+  const firstAffectedExceptionIndex =
+    affectedSteps.length > 0 ? steps.indexOf(affectedSteps[0]!) : -1;
 
   useEffect(() => {
     if (!isPlaying || totalSteps === 0) {
@@ -140,6 +151,18 @@ export function ReplayScrubber({
     onChangeStepIndex(firstFailureIndex);
   }
 
+  function handleJumpToException() {
+    setPlayback({ trackingId: currentTrackingId, playing: false });
+    if (onJumpToException) {
+      onJumpToException();
+      return;
+    }
+    if (firstAffectedExceptionIndex < 0) return;
+    onChangeStepIndex(firstAffectedExceptionIndex);
+  }
+
+  const activeStepExceptionCount = activeStep ? getStepExceptionLogs(activeStep).length : 0;
+
   const runStatusBadge =
     trace.run.status === 'success'
       ? 'border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/60 dark:text-emerald-300'
@@ -158,6 +181,19 @@ export function ReplayScrubber({
           <span className={`rounded-full border px-2.5 py-0.5 font-semibold capitalize ${runStatusBadge}`}>
             {trace.run.status}
           </span>
+          {totalExceptions > 0 ? (
+            <span
+              className="inline-flex items-center gap-1 rounded-full border border-orange-300 bg-orange-50 px-2.5 py-0.5 font-semibold text-orange-900 dark:border-orange-800 dark:bg-orange-950/60 dark:text-orange-200"
+              title={`High-priority exceptions logged in: ${affectedSteps
+                .map((s) => `${s.displayName} (#${s.index})`)
+                .join(', ')}`}
+            >
+              <AlertTriangle className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>
+                {totalExceptions} Log Exception{totalExceptions === 1 ? '' : 's'}
+              </span>
+            </span>
+          ) : null}
           <span className="font-semibold text-slate-900 dark:text-slate-100">
             {trace.run.principal ? trace.run.principal : 'Anonymous'}
           </span>
@@ -176,6 +212,34 @@ export function ReplayScrubber({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onJumpToException ||
+          (affectedSteps.length > 0 && !onJumpToFailure && firstFailureIndex < 0) ? (
+            <button
+              type="button"
+              onClick={handleJumpToException}
+              title={`Jump to Exception (${
+                exceptionTargetLabel ??
+                (affectedSteps[0]
+                  ? `${affectedSteps[0].displayName} #${affectedSteps[0].index}`
+                  : '')
+              })`}
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-orange-400 bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-900 transition-colors hover:bg-orange-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-orange-600 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200 dark:hover:bg-orange-900/60"
+            >
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="max-w-[240px] truncate">
+                Jump to Exception (
+                {exceptionTargetLabel ??
+                  (affectedSteps[0]
+                    ? `${affectedSteps[0].displayName} #${affectedSteps[0].index}`
+                    : '')}
+                {exceptionTargetCount && exceptionTargetCount > 1
+                  ? ` · 1/${exceptionTargetCount}`
+                  : ''}
+                )
+              </span>
+            </button>
+          ) : null}
+
           {firstFailureIndex >= 0 || Boolean(onJumpToFailure) ? (
             <button
               type="button"
@@ -321,6 +385,13 @@ export function ReplayScrubber({
                   }`}
                 >
                   {activeStep.nodeOutcome}
+                </span>
+              ) : null}
+              {activeStepExceptionCount > 0 ? (
+                <span className="rounded bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                  {activeStepExceptionCount === 1
+                    ? 'Exception'
+                    : `${activeStepExceptionCount} Exceptions`}
                 </span>
               ) : null}
               <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">

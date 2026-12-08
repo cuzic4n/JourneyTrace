@@ -48,6 +48,7 @@ import {
   computeReadableNodePositions,
   formatOutcomeLabel,
 } from '@/lib/graph/layout';
+import { getStepExceptionLogs, isExceptionDebugLog } from '@/lib/logs/exceptions';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 import { InnerTreeNavigationContext, JourneyNodeCard } from './JourneyNodeCard';
@@ -200,6 +201,8 @@ function miniMapNodeColor(node: JourneyFlowNode): string {
       return '#e11d48';
     case 'retried':
       return '#f59e0b';
+    case 'exception':
+      return '#ea580c';
     case 'completed':
       return '#10b981';
     default:
@@ -405,6 +408,7 @@ function TransactionTraceFallbackView({
         ) : (
           trace.steps.map((step, idx) => {
             const isSelectedStep = activeStepIndex === idx;
+            const stepExceptionCount = getStepExceptionLogs(step).length;
             const visibleLogs =
               effectiveSourceFilter === 'all'
                 ? step.debugLogs
@@ -418,7 +422,9 @@ function TransactionTraceFallbackView({
                     ? 'border-blue-500 bg-blue-50/40 ring-2 ring-blue-500/20 dark:border-blue-500 dark:bg-blue-950/30'
                     : step.isFailure
                       ? 'border-rose-200 bg-rose-50/35 dark:border-rose-900/70 dark:bg-rose-950/25'
-                      : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+                      : stepExceptionCount > 0
+                        ? 'border-orange-300 bg-orange-50/45 dark:border-orange-800/80 dark:bg-orange-950/25'
+                        : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
                 }`}
               >
                 <button
@@ -433,7 +439,9 @@ function TransactionTraceFallbackView({
                           ? 'bg-blue-600 text-white'
                           : step.isFailure
                             ? 'bg-rose-600 text-white'
-                            : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
+                            : stepExceptionCount > 0
+                              ? 'bg-orange-700 text-white'
+                              : 'bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900'
                       }`}
                     >
                       #{step.index}
@@ -444,6 +452,13 @@ function TransactionTraceFallbackView({
                     <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-600 dark:bg-slate-800 dark:text-slate-300">
                       {step.nodeType}
                     </span>
+                    {stepExceptionCount > 0 ? (
+                      <span className="rounded bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                        {stepExceptionCount === 1
+                          ? '1 Exception'
+                          : `${stepExceptionCount} Exceptions`}
+                      </span>
+                    ) : null}
                     {step.nodeOutcome ? (
                       <span className="rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
                         outcome: {step.nodeOutcome}
@@ -462,10 +477,16 @@ function TransactionTraceFallbackView({
 
                 {visibleLogs.length > 0 ? (
                   <div className="space-y-2 border-t border-slate-200/80 px-3.5 py-2.5 dark:border-slate-800">
-                    {visibleLogs.map((log, logIdx) => (
+                    {visibleLogs.map((log, logIdx) => {
+                      const isException = isExceptionDebugLog(log);
+                      return (
                       <div
                         key={`${step.index}-${log.transactionId}-${log.timestamp}-${logIdx}`}
-                        className="rounded-lg border border-slate-200 bg-slate-50/70 p-2.5 text-xs dark:border-slate-800 dark:bg-slate-950/60"
+                        className={`rounded-lg border p-2.5 text-xs ${
+                          isException
+                            ? 'border-orange-300 bg-orange-50/55 dark:border-orange-800/80 dark:bg-orange-950/30'
+                            : 'border-slate-200 bg-slate-50/70 dark:border-slate-800 dark:bg-slate-950/60'
+                        }`}
                       >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-1.5">
@@ -474,6 +495,11 @@ function TransactionTraceFallbackView({
                             >
                               {log.level}
                             </span>
+                            {isException ? (
+                              <span className="rounded bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+                                EXCEPTION
+                              </span>
+                            ) : null}
                             {log.logSource ? (
                               <span
                                 className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getFallbackLogSourceBadge(log.logSource)}`}
@@ -512,7 +538,8 @@ function TransactionTraceFallbackView({
                           </div>
                         ) : null}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 ) : null}
               </div>
@@ -935,6 +962,10 @@ export function JourneyCanvas({
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-full bg-amber-500" aria-hidden="true" />
               Retried
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2.5 w-2.5 rounded-full bg-orange-500" aria-hidden="true" />
+              Exception
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-500" aria-hidden="true" />

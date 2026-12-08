@@ -2,10 +2,12 @@ import type { Edge, Node } from '@xyflow/react';
 import type { DecodedScript, JourneyBundle } from '@/lib/aic/journeys';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
+import { getStepExceptionLogs, summarizeExceptionLog } from '@/lib/logs/exceptions';
 
 export type NodeVisualState =
   | 'completed'
   | 'retried'
+  | 'exception'
   | 'failed'
   | 'untraversed'
   | 'active';
@@ -35,6 +37,9 @@ export interface JourneyNodeData extends Record<string, unknown> {
   lastOutcome: string | null;
   hasFailure: boolean;
   isInferredCrash?: boolean;
+  logExceptionCount?: number;
+  nestedExceptionCount?: number;
+  exceptionSummary?: string | null;
   isCurrentStep: boolean;
   outcomes: string[];
   outcomeStates?: Record<string, OutcomeVisualState>;
@@ -185,6 +190,26 @@ function collectNestedNodeIds(bundle: JourneyBundle, seen = new Set<string>()): 
   return ids;
 }
 
+function collectNestedNodeAndCollectorIds(
+  bundle: JourneyBundle,
+  seen = new Set<string>(),
+): Set<string> {
+  if (seen.has(bundle.treeName)) {
+    return new Set();
+  }
+  seen.add(bundle.treeName);
+  const ids = new Set<string>([
+    ...Object.keys(asRecord(bundle.treeJson.nodes)),
+    ...Object.keys(asRecord(bundle.nodesJson)),
+  ]);
+  for (const child of Object.values(bundle.nestedTrees ?? {})) {
+    for (const childNodeId of collectNestedNodeAndCollectorIds(child, seen)) {
+      ids.add(childNodeId);
+    }
+  }
+  return ids;
+}
+
 export interface InferredCrashedNode {
   nodeId: string;
   displayName: string;
@@ -211,6 +236,19 @@ export interface ResolvedFailureTarget {
   stepNumber: number;
   isInferredCrash: boolean;
   inferredCrash: InferredCrashedNode | null;
+}
+
+export interface ResolvedLogExceptionTarget {
+  nodeId: string;
+  canvasNodeId: string;
+  displayName: string;
+  treeName: string;
+  subTreePath: string[];
+  enclosingInnerNodeIds: string[];
+  stepIndex: number;
+  stepNumber: number;
+  exceptionCount: number;
+  summary: string;
 }
 
 export interface BuildReactFlowGraphOptions {
@@ -322,8 +360,14 @@ function findPageChildLocationInBundle(
   bundle: JourneyBundle,
   childNodeId: string,
   subTreePath: string[] = [],
+  enclosingInnerNodeIds: string[] = [],
   visited = new Set<string>(),
-): { bundle: JourneyBundle; subTreePath: string[]; pageNodeId: string | null } | null {
+): {
+  bundle: JourneyBundle;
+  subTreePath: string[];
+  enclosingInnerNodeIds: string[];
+  pageNodeId: string | null;
+} | null {
   if (visited.has(bundle.treeName)) {
     return null;
   }
@@ -340,16 +384,26 @@ function findPageChildLocationInBundle(
     }
     const pageChildren = extractPageChildren(nodeConfig, nodesJson);
     if (pageChildren.some((child) => child.id === childNodeId)) {
-      return { bundle, subTreePath, pageNodeId: nodeId };
+      return { bundle, subTreePath, enclosingInnerNodeIds, pageNodeId: nodeId };
     }
   }
 
   if (nodesJson[childNodeId]) {
-    return { bundle, subTreePath, pageNodeId: null };
+    return { bundle, subTreePath, enclosingInnerNodeIds, pageNodeId: null };
   }
 
-  return searchNestedBundles(bundle, subTreePath, [], (childBundle, childPath) =>
-    findPageChildLocationInBundle(childBundle, childNodeId, childPath, visited),
+  return searchNestedBundles(
+    bundle,
+    subTreePath,
+    enclosingInnerNodeIds,
+    (childBundle, childPath, childEnclosing) =>
+      findPageChildLocationInBundle(
+        childBundle,
+        childNodeId,
+        childPath,
+        childEnclosing,
+        visited,
+      ),
   );
 }
 
@@ -638,6 +692,98 @@ export function resolveStepTargetInBundle(
 }
 
 /**
+ * Resolves all trace steps that logged runtime exceptions (including WARN-level
+ * exceptions on otherwise-successful nodes), mapping each to its owning tree and
+ * visible canvas node ID.
+ */
+export function resolveLogExceptionTargetsInBundle(
+  rootBundle: JourneyBundle | null,
+  trace: JourneyTrace | null,
+): ResolvedLogExceptionTarget[] {
+  if (!trace || trace.steps.length === 0) {
+    return [];
+  }
+
+  const targets: ResolvedLogExceptionTarget[] = [];
+
+  for (let stepIndex = 0; stepIndex < trace.steps.length; stepIndex += 1) {
+    const step = trace.steps[stepIndex]!;
+    const exLogs = getStepExceptionLogs(step);
+    if (exLogs.length === 0) {
+      continue;
+    }
+
+    const summary = summarizeExceptionLog(exLogs[0]!);
+    const displayName = step.displayName || step.nodeId;
+
+    if (!rootBundle) {
+      targets.push({
+        nodeId: step.nodeId,
+        canvasNodeId: step.nodeId,
+        displayName,
+        treeName: trace.run.treeName,
+        subTreePath: [],
+        enclosingInnerNodeIds: [],
+        stepIndex,
+        stepNumber: step.index,
+        exceptionCount: exLogs.length,
+        summary,
+      });
+      continue;
+    }
+
+    const loc = findNodeLocationInBundle(rootBundle, step.nodeId);
+    if (loc) {
+      targets.push({
+        nodeId: step.nodeId,
+        canvasNodeId: step.nodeId,
+        displayName,
+        treeName: loc.bundle.treeName,
+        subTreePath: loc.subTreePath,
+        enclosingInnerNodeIds: loc.enclosingInnerNodeIds,
+        stepIndex,
+        stepNumber: step.index,
+        exceptionCount: exLogs.length,
+        summary,
+      });
+      continue;
+    }
+
+    const pageLoc = findPageChildLocationInBundle(rootBundle, step.nodeId);
+    if (pageLoc) {
+      targets.push({
+        nodeId: step.nodeId,
+        canvasNodeId: pageLoc.pageNodeId ?? step.nodeId,
+        displayName,
+        treeName: pageLoc.bundle.treeName,
+        subTreePath: pageLoc.subTreePath,
+        enclosingInnerNodeIds: pageLoc.enclosingInnerNodeIds,
+        stepIndex,
+        stepNumber: step.index,
+        exceptionCount: exLogs.length,
+        summary,
+      });
+      continue;
+    }
+
+    targets.push({
+      nodeId: step.nodeId,
+      canvasNodeId: step.nodeId,
+      displayName,
+      treeName: rootBundle.treeName,
+      subTreePath: [],
+      enclosingInnerNodeIds: [],
+      stepIndex,
+      stepNumber: step.index,
+      exceptionCount: exLogs.length,
+      summary,
+    });
+  }
+
+  return targets;
+}
+
+/**
  * Transforms a PingOne AIC `JourneyBundle` and optional `JourneyTrace` (plus optional 0-based
  * `activeStepIndex` cursor) into React Flow `nodes` and `edges` preserving exact AIC coordinates.
  */
@@ -735,8 +881,10 @@ export function buildReactFlowGraph(
 
   // Precompute nested-tree node sets for InnerTreeEvaluatorNode summaries
   const nestedNodeSets = new Map<string, Set<string>>();
+  const nestedExceptionNodeSets = new Map<string, Set<string>>();
   for (const [treeKey, nestedBundle] of Object.entries(nestedTrees)) {
     nestedNodeSets.set(treeKey, collectNestedNodeIds(nestedBundle));
+    nestedExceptionNodeSets.set(treeKey, collectNestedNodeAndCollectorIds(nestedBundle));
   }
 
   const nodes: JourneyFlowNode[] = [];
@@ -802,6 +950,9 @@ export function buildReactFlowGraph(
             : durationMs,
         lastOutcome: lastStep?.nodeOutcome ?? null,
         hasFailure,
+        logExceptionCount: 0,
+        nestedExceptionCount: 0,
+        exceptionSummary: null,
         isCurrentStep,
         outcomes: [],
         pageChildren: [],
@@ -881,6 +1032,31 @@ export function buildReactFlowGraph(
           activeStepIndex !== undefined &&
           activeStepIndex === inferredCrash.failureStepIndex,
       );
+    const pageChildIdSet = new Set(pageChildren.map((c) => c.id));
+    const matchedPageChildSteps =
+      pageChildIdSet.size > 0
+        ? visibleSteps.filter((s) => pageChildIdSet.has(s.nodeId))
+        : [];
+    const nestedExceptionSet = innerTreeName
+      ? nestedExceptionNodeSets.get(innerTreeName)
+      : undefined;
+    const directExceptionLogs = [...matchedSteps, ...matchedPageChildSteps].flatMap(
+      getStepExceptionLogs,
+    );
+    const nestedExceptionLogs = nestedExceptionSet
+      ? visibleSteps
+          .filter((s) => nestedExceptionSet.has(s.nodeId))
+          .flatMap(getStepExceptionLogs)
+      : [];
+    const logExceptionCount = directExceptionLogs.length;
+    const nestedExceptionCount = nestedExceptionLogs.length;
+    const hasLogException = logExceptionCount > 0 || nestedExceptionCount > 0;
+    const exceptionSummary = directExceptionLogs[0]
+      ? summarizeExceptionLog(directExceptionLogs[0])
+      : nestedExceptionLogs[0]
+        ? summarizeExceptionLog(nestedExceptionLogs[0])
+        : null;
+
     const hasFailure =
       matchedSteps.some((s) => s.isFailure) ||
       isCrashedTarget ||
@@ -902,11 +1078,15 @@ export function buildReactFlowGraph(
     } else if (matchedSteps.length > 0) {
       if (hasFailure) {
         visualState = 'failed';
+      } else if (hasLogException) {
+        visualState = 'exception';
       } else if (loopCount > 1) {
         visualState = 'retried';
       } else {
         visualState = 'completed';
       }
+    } else if (hasLogException) {
+      visualState = 'exception';
     }
 
     nodes.push({
@@ -928,6 +1108,9 @@ export function buildReactFlowGraph(
         lastOutcome: lastStep?.nodeOutcome ?? null,
         hasFailure,
         isInferredCrash: isCrashedTarget,
+        logExceptionCount,
+        nestedExceptionCount,
+        exceptionSummary,
         isCurrentStep,
         outcomes,
         outcomeStates,

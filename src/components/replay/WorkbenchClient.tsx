@@ -26,6 +26,7 @@ import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import {
   findSubTreePath,
   resolveFailureTargetInBundle,
+  resolveLogExceptionTargetsInBundle,
   resolveStepTargetInBundle,
 } from '@/lib/graph/builder';
 import {
@@ -270,6 +271,18 @@ export function WorkbenchClient({
     () => resolveFailureTargetInBundle(journey, trace),
     [journey, trace],
   );
+  const logExceptionTargets = useMemo(
+    () => resolveLogExceptionTargetsInBundle(journey, trace),
+    [journey, trace],
+  );
+  const jumpableExceptionTargets = useMemo(
+    () =>
+      logExceptionTargets.filter(
+        (target) => !failureTarget || target.stepIndex !== failureTarget.stepIndex,
+      ),
+    [logExceptionTargets, failureTarget],
+  );
+  const primaryExceptionTarget = jumpableExceptionTargets[0] ?? null;
   const activeStepTreeName = useMemo(() => {
     if (activeStepIndex === null || !journey || !trace) {
       return undefined;
@@ -1257,6 +1270,24 @@ export function WorkbenchClient({
     setSelectedNodeId(failureTarget.nodeId);
   }
 
+  function handleJumpToException() {
+    if (jumpableExceptionTargets.length === 0) return;
+    const target =
+      (activeStepIndex !== null
+        ? jumpableExceptionTargets.find((item) => item.stepIndex > activeStepIndex)
+        : undefined) ?? jumpableExceptionTargets[0]!;
+    if (journey) {
+      let cursor: JourneyBundle | undefined = journey;
+      for (const segment of target.subTreePath) {
+        cursor = cursor?.nestedTrees?.[segment];
+      }
+      setSubTreePath(cursor ? target.subTreePath : []);
+      setActiveBundle(cursor ?? journey);
+    }
+    setActiveStepIndex(target.stepIndex);
+    setSelectedNodeId(target.canvasNodeId);
+  }
+
   function handleInspectUser(principal: string) {
     setDrawerUserSeed(principal);
     setMfaDrawerOpen(true);
@@ -1569,6 +1600,11 @@ export function WorkbenchClient({
               activeTreeName={activeStepTreeName}
               failureTargetLabel={failureTarget?.displayName}
               onJumpToFailure={failureTarget ? handleJumpToFailure : undefined}
+              exceptionTargetLabel={primaryExceptionTarget?.displayName}
+              exceptionTargetCount={jumpableExceptionTargets.length}
+              onJumpToException={
+                jumpableExceptionTargets.length > 0 ? handleJumpToException : undefined
+              }
             />
 
             <JourneyCanvas

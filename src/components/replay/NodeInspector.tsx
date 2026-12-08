@@ -17,6 +17,11 @@ import {
   resolveNodeContextInBundle,
 } from '@/lib/graph/builder';
 import type { CorrelatedDebugLog, JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
+import {
+  getStepExceptionLogs,
+  isExceptionDebugLog,
+  summarizeExceptionLog,
+} from '@/lib/logs/exceptions';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 
 interface NodeInspectorProps {
@@ -129,14 +134,27 @@ function DebugLogCard({
   stepTransactionId: string;
   canViewSensitive: boolean;
 }) {
+  const isException = isExceptionDebugLog(log);
+
   return (
-    <li className="rounded-lg border border-slate-200 bg-white p-2.5 text-xs dark:border-slate-800 dark:bg-slate-900">
+    <li
+      className={`rounded-lg border p-2.5 text-xs ${
+        isException
+          ? 'border-orange-300 bg-orange-50/55 dark:border-orange-800/80 dark:bg-orange-950/30'
+          : 'border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900'
+      }`}
+    >
       <div className="flex flex-wrap items-center gap-2">
         <span
           className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${getLogLevelBadge(log.level)}`}
         >
           {log.level}
         </span>
+        {isException ? (
+          <span className="rounded bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold text-white">
+            EXCEPTION
+          </span>
+        ) : null}
         {log.logSource ? (
           <span
             className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold ${getLogSourceBadge(log.logSource)}`}
@@ -283,6 +301,14 @@ export function NodeInspector({
 
     const highlightedLines = extractLineNumbersFromLogs(displayedSteps, crashDebugLogs);
 
+    const directExceptionLogs = directSteps.flatMap(getStepExceptionLogs);
+    const childExceptionSteps = childSteps.filter((s) => getStepExceptionLogs(s).length > 0);
+    const childExceptionCount = childExceptionSteps.reduce(
+      (sum, s) => sum + getStepExceptionLogs(s).length,
+      0,
+    );
+    const totalNodeExceptions = directExceptionLogs.length + childExceptionCount;
+
     return {
       ...resolved,
       directSteps,
@@ -295,6 +321,10 @@ export function NodeInspector({
       isEnclosingCrashInnerTree,
       crashDebugLogs,
       highlightedLines,
+      directExceptionLogs,
+      childExceptionSteps,
+      childExceptionCount,
+      totalNodeExceptions,
     };
   }, [effectiveRoot, effectiveActive, effectiveNodeId, trace]);
 
@@ -423,6 +453,12 @@ export function NodeInspector({
               <span>
                 Steps ({nodeDetails.displayedSteps.length}) &amp; Logs ({totalDebugLogs})
               </span>
+              {nodeDetails.totalNodeExceptions > 0 ? (
+                <span className="rounded-full bg-orange-700 px-1.5 py-0.5 font-mono text-[10px] font-bold leading-none text-white">
+                  {nodeDetails.totalNodeExceptions} Exception
+                  {nodeDetails.totalNodeExceptions === 1 ? '' : 's'}
+                </span>
+              ) : null}
             </button>
 
             <button
@@ -522,6 +558,56 @@ export function NodeInspector({
                     {nodeDetails.inferredCrash.treeName}
                   </code>{' '}
                   threw an uncaught exception before returning to this outer tree.
+                </div>
+              </div>
+            ) : null}
+
+            {!nodeDetails.isInferredCrashNode && nodeDetails.directExceptionLogs.length > 0 ? (
+              <div
+                data-testid="node-log-exception-callout"
+                className="flex items-start gap-2.5 rounded-lg border border-orange-300 bg-orange-50 px-3.5 py-2.5 text-xs text-orange-950 dark:border-orange-800/80 dark:bg-orange-950/45 dark:text-orange-100"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold">
+                    High-Priority Log Exception ({nodeDetails.directExceptionLogs.length})
+                  </div>
+                  <p className="leading-relaxed text-orange-900 dark:text-orange-200">
+                    This node logged {nodeDetails.directExceptionLogs.length} runtime exception
+                    {nodeDetails.directExceptionLogs.length === 1 ? '' : 's'}
+                    {nodeDetails.directSteps.some((s) => !s.isFailure)
+                      ? ' even though it returned a non-failure outcome (so the journey continued without aborting).'
+                      : '.'}
+                  </p>
+                  <p className="break-words rounded border border-orange-200 bg-white/80 px-2 py-1 font-mono text-[11px] text-orange-950 dark:border-orange-900/70 dark:bg-slate-950/60 dark:text-orange-100">
+                    {summarizeExceptionLog(nodeDetails.directExceptionLogs[0]!, 220)}
+                  </p>
+                </div>
+              </div>
+            ) : !nodeDetails.isEnclosingCrashInnerTree &&
+              nodeDetails.childExceptionSteps.length > 0 ? (
+              <div
+                data-testid="inner-log-exception-callout"
+                className="flex items-start gap-2.5 rounded-lg border border-orange-300 bg-orange-50 px-3.5 py-2.5 text-xs text-orange-950 dark:border-orange-800/80 dark:bg-orange-950/45 dark:text-orange-100"
+              >
+                <AlertTriangle
+                  className="mt-0.5 h-4 w-4 shrink-0 text-orange-600 dark:text-orange-400"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0 space-y-1">
+                  <div className="font-semibold">
+                    Inner Sub-Tree / Collector Log Exception ({nodeDetails.childExceptionCount})
+                  </div>
+                  <p className="leading-relaxed text-orange-900 dark:text-orange-200">
+                    Runtime exception logs were detected inside{' '}
+                    {nodeDetails.childExceptionSteps
+                      .map((s) => `${s.displayName} (Step #${s.index})`)
+                      .join(', ')}
+                    . Inspect the step details below or open the inner tree to fix the root cause.
+                  </p>
                 </div>
               </div>
             ) : null}
@@ -707,6 +793,7 @@ export function NodeInspector({
                     effectiveSourceFilter === 'all'
                       ? step.debugLogs
                       : step.debugLogs.filter((l) => l.logSource === effectiveSourceFilter);
+                  const stepExceptionCount = getStepExceptionLogs(step).length;
                   const isCollectorChild =
                     step.nodeId !== nodeDetails.nodeId && nodeDetails.pageChildIdSet.has(step.nodeId);
                   const isInnerTreeStep =
@@ -717,7 +804,9 @@ export function NodeInspector({
                     className={`rounded-lg border p-3 ${
                       step.isFailure
                         ? 'border-rose-300 bg-rose-50/50 dark:border-rose-900/70 dark:bg-rose-950/25'
-                        : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40'
+                        : stepExceptionCount > 0
+                          ? 'border-orange-300 bg-orange-50/45 dark:border-orange-800/80 dark:bg-orange-950/20'
+                          : 'border-slate-200 bg-slate-50/50 dark:border-slate-800 dark:bg-slate-950/40'
                     }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -725,6 +814,13 @@ export function NodeInspector({
                         <span className="rounded bg-slate-900 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white dark:bg-slate-100 dark:text-slate-900">
                           Step #{step.index}
                         </span>
+                        {stepExceptionCount > 0 ? (
+                          <span className="rounded bg-orange-700 px-1.5 py-0.5 font-mono text-[11px] font-bold text-white">
+                            {stepExceptionCount === 1
+                              ? '1 Exception'
+                              : `${stepExceptionCount} Exceptions`}
+                          </span>
+                        ) : null}
                         {isCollectorChild ? (
                           <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[11px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-200">
                             Collector: {step.displayName}
