@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import {
   Bot,
   LogOut,
+  ScrollText,
   Server,
   ShieldCheck,
   UserCheck,
@@ -438,6 +439,13 @@ export function WorkbenchClient({
                 >
                   <Users className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Users &amp; Invites</span>
+                </Link>
+                <Link
+                  href="/settings/audit"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <ScrollText className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Audit Logs</span>
                 </Link>
               </nav>
             ) : null}
