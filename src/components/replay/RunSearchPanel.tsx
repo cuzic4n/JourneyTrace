@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   ChevronDown,
   Clock,
+  Eye,
   FlaskConical,
   Loader2,
   PanelLeftClose,
@@ -20,6 +21,7 @@ import {
   TIME_WINDOW_PRESETS,
   type TimeWindowPreset,
 } from '@/lib/logs/time-window';
+import { splitTrackingId } from '@/lib/replay/tracking-id';
 import type { JourneyRunSummary, SearchQueryType } from '@/lib/logs/provider';
 
 export interface RunSearchCriteria {
@@ -38,6 +40,8 @@ interface RunSearchPanelProps {
   initialPreset?: TimeWindowPreset;
   runs: JourneyRunSummary[];
   selectedTrackingId: string | null;
+  loadedTrackingId?: string | null;
+  loadingRun?: boolean;
   searching: boolean;
   searchError: string | null;
   hasSearched: boolean;
@@ -108,6 +112,8 @@ export function RunSearchPanel({
   initialPreset,
   runs,
   selectedTrackingId,
+  loadedTrackingId,
+  loadingRun = false,
   searching,
   searchError,
   hasSearched,
@@ -469,13 +475,20 @@ export function RunSearchPanel({
             <ul className="space-y-2">
               {visibleRuns.map((run) => {
                 const isSelected = run.trackingId === selectedTrackingId;
+                const isLoadedOnCanvas = Boolean(
+                  loadedTrackingId && run.trackingId === loadedTrackingId,
+                );
+                const isLoadingThisRun = Boolean(isSelected && loadingRun && !isLoadedOnCanvas);
+                const { prefix, suffix } = splitTrackingId(run.trackingId);
                 return (
                   <li key={run.trackingId}>
                     <div
                       className={`rounded-xl border transition-colors ${
                         isSelected
                           ? 'border-blue-500 bg-blue-50/70 ring-1 ring-blue-500/30 dark:border-blue-500 dark:bg-blue-950/40'
-                          : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700 dark:hover:bg-slate-800/60'
+                          : isLoadedOnCanvas
+                            ? 'border-emerald-400 bg-emerald-50/40 ring-1 ring-emerald-500/20 dark:border-emerald-700 dark:bg-emerald-950/30'
+                            : 'border-slate-200 bg-slate-50/60 hover:border-slate-300 hover:bg-slate-100/70 dark:border-slate-800 dark:bg-slate-950/50 dark:hover:border-slate-700 dark:hover:bg-slate-800/60'
                       }`}
                     >
                       <button
@@ -491,11 +504,16 @@ export function RunSearchPanel({
                           <RunStatusBadge status={run.status} />
                         </div>
 
-                        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
-                          <span className="font-medium">
-                            {run.principal ? run.principal : 'Anonymous / pre-auth'}
+                        <div className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div className="flex min-w-0 items-center gap-2">
+                            <span className="truncate font-medium">
+                              {run.principal ? run.principal : 'Anonymous / pre-auth'}
+                            </span>
+                            <span className="shrink-0">{formatDurationMs(run.durationMs)}</span>
+                          </div>
+                          <span className="shrink-0 text-[10px] text-slate-500 dark:text-slate-400">
+                            {formatRunTimestamp(run.startTime)}
                           </span>
-                          <span>{formatDurationMs(run.durationMs)}</span>
                         </div>
 
                         {run.lastNodeDisplayName ? (
@@ -504,9 +522,39 @@ export function RunSearchPanel({
                           </div>
                         ) : null}
 
-                        <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
-                          <span className="truncate font-mono">{run.trackingId}</span>
-                          <span className="shrink-0">{formatRunTimestamp(run.startTime)}</span>
+                        <div className="mt-1.5 flex items-start justify-between gap-2 text-[10px] text-slate-500 dark:text-slate-400">
+                          <span
+                            className="break-all font-mono leading-snug"
+                            title={run.trackingId}
+                          >
+                            {prefix}
+                            <strong
+                              className={
+                                isSelected || isLoadedOnCanvas
+                                  ? 'font-bold text-blue-700 dark:text-blue-300'
+                                  : 'font-bold text-slate-800 dark:text-slate-100'
+                              }
+                            >
+                              {suffix}
+                            </strong>
+                          </span>
+                          {isLoadingThisRun ? (
+                            <span
+                              data-testid="run-loading-badge"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-semibold text-blue-800 dark:bg-blue-900/70 dark:text-blue-200"
+                            >
+                              <Loader2 className="h-2.5 w-2.5 animate-spin" aria-hidden="true" />
+                              <span>Loading…</span>
+                            </span>
+                          ) : isLoadedOnCanvas ? (
+                            <span
+                              data-testid="run-viewing-badge"
+                              className="inline-flex shrink-0 items-center gap-1 rounded-full bg-blue-600 px-2 py-0.5 text-[10px] font-semibold text-white"
+                            >
+                              <Eye className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Viewing</span>
+                            </span>
+                          ) : null}
                         </div>
                       </button>
 

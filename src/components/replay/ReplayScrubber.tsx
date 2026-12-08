@@ -14,6 +14,7 @@ import {
   SkipForward,
 } from 'lucide-react';
 import { countTraceExceptionLogs, getStepExceptionLogs } from '@/lib/logs/exceptions';
+import { splitTrackingId } from '@/lib/replay/tracking-id';
 import type { JourneyTrace } from '@/lib/logs/provider';
 
 interface ReplayScrubberProps {
@@ -162,6 +163,7 @@ export function ReplayScrubber({
   }
 
   const activeStepExceptionCount = activeStep ? getStepExceptionLogs(activeStep).length : 0;
+  const trackingIdParts = splitTrackingId(trace.run.trackingId);
 
   const runStatusBadge =
     trace.run.status === 'success'
@@ -200,8 +202,14 @@ export function ReplayScrubber({
           <span className="text-slate-400" aria-hidden="true">
             •
           </span>
-          <span className="font-mono text-[11px] text-slate-600 dark:text-slate-300">
-            {trace.run.trackingId}
+          <span
+            data-testid="scrubber-tracking-id"
+            className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[11px] text-slate-600 dark:border-slate-700 dark:bg-slate-800/80 dark:text-slate-300"
+          >
+            {trackingIdParts.prefix}
+            <strong className="font-bold text-blue-700 dark:text-blue-300">
+              {trackingIdParts.suffix}
+            </strong>
           </span>
           <span className="text-slate-400" aria-hidden="true">
             •

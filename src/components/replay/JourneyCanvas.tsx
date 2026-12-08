@@ -49,6 +49,7 @@ import {
   formatOutcomeLabel,
 } from '@/lib/graph/layout';
 import { getStepExceptionLogs, isExceptionDebugLog } from '@/lib/logs/exceptions';
+import { splitTrackingId } from '@/lib/replay/tracking-id';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
 import { InnerTreeNavigationContext, JourneyNodeCard } from './JourneyNodeCard';
@@ -947,6 +948,25 @@ export function JourneyCanvas({
           <span className="ml-2 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300">
             rev {currentBundle.rev} • {currentBundle.realm}
           </span>
+
+          {trace?.run.trackingId ? (() => {
+            const { prefix, suffix } = splitTrackingId(trace.run.trackingId);
+            return (
+              <span
+                data-testid="canvas-tracking-id"
+                title={`Displayed run trackingId: ${trace.run.trackingId}`}
+                className="inline-flex items-center gap-1 rounded-md border border-blue-200 bg-blue-50/80 px-2 py-0.5 font-mono text-[10px] text-slate-600 dark:border-blue-800/80 dark:bg-blue-950/60 dark:text-slate-300"
+              >
+                <span className="font-sans font-semibold text-blue-800 dark:text-blue-200">
+                  Run
+                </span>
+                <span>
+                  {prefix}
+                  <strong className="font-bold text-blue-700 dark:text-blue-300">{suffix}</strong>
+                </span>
+              </span>
+            );
+          })() : null}
         </nav>
 
         <div className="flex flex-wrap items-center gap-3">
@@ -1035,6 +1055,19 @@ export function JourneyCanvas({
 
       {/* React Flow Viewport */}
       <div className="relative h-[560px] w-full bg-slate-50 dark:bg-slate-950 lg:h-[calc(100vh-19rem)] lg:min-h-[540px] lg:max-h-[820px]">
+        {loadingJourney ? (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="canvas-refresh-overlay"
+            className="absolute inset-0 z-30 flex items-center justify-center bg-white/65 backdrop-blur-[1px] dark:bg-slate-950/65"
+          >
+            <div className="inline-flex items-center gap-2.5 rounded-xl border border-blue-200 bg-white px-4 py-2.5 text-xs font-medium text-slate-800 shadow-md dark:border-blue-800 dark:bg-slate-900 dark:text-slate-100">
+              <Loader2 className="h-4 w-4 animate-spin text-blue-600 dark:text-blue-400" aria-hidden="true" />
+              <span>{loadingMessage || 'Refreshing journey trace…'}</span>
+            </div>
+          </div>
+        ) : null}
         <InnerTreeNavigationContext.Provider value={handleOpenInnerTree}>
           <ReactFlowProvider>
             <ReactFlow<JourneyFlowNode, JourneyFlowEdge>

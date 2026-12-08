@@ -55,6 +55,7 @@ import {
   shouldShowFirstTenantOnboarding,
   subscribeFirstTenantBannerDismissed,
 } from '@/lib/replay/onboarding';
+import { getTrackingIdShortSuffix } from '@/lib/replay/tracking-id';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { AiDebuggerPanel } from '@/components/ai/AiDebuggerPanel';
 import { ActivityStatusBar } from './ActivityStatusBar';
@@ -683,8 +684,8 @@ export function WorkbenchClient({
       setLoadingRun(true);
       setLoadingMessage(
         isDemo
-          ? `Reconstructing ${run.treeName} & Demo Sandbox logs…`
-          : `Fetching logs & journey "${run.treeName}" from ${selectedTenant.fqdn}…`,
+          ? `Reconstructing ${run.treeName} (…-${getTrackingIdShortSuffix(run.trackingId)})…`
+          : `Fetching logs & journey "${run.treeName}" (…-${getTrackingIdShortSuffix(run.trackingId)}) from ${selectedTenant.fqdn}…`,
       );
       setJourneyError(null);
       setAsleepError(null);
@@ -1579,6 +1580,8 @@ export function WorkbenchClient({
                 initialPreset={selectedPreset}
                 runs={runs}
                 selectedTrackingId={selectedRun?.trackingId ?? null}
+                loadedTrackingId={trace?.run.trackingId ?? null}
+                loadingRun={loadingRun}
                 searching={searching}
                 searchError={searchError}
                 hasSearched={hasSearched}
