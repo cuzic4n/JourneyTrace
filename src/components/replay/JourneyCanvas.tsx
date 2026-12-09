@@ -913,30 +913,31 @@ export function JourneyCanvas({
           <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
               <Layers className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
-              <span>1. Two-Pass Log Pull</span>
+              <span>1. Live Log Search &amp; Tail</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Correlates <code className="font-mono">am-authentication</code>,{' '}
-              <code className="font-mono">am-everything</code> &amp;{' '}
-              <code className="font-mono">idm-everything</code> without storing tenant logs.
+              Correlates <code className="font-mono">am-authentication</code> with all 21 AIC log
+              sources, full-text error search, and Live Tail — without storing tenant logs.
             </p>
           </div>
           <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
               <GitBranch className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-              <span>2. Exact AIC Layout</span>
+              <span>2. Visual Replay, Diff &amp; Heatmap</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Replays real node coordinates, outcomes, retries, and inner journeys step by step.
+              Replays exact AIC layouts and inner trees with unwound failure jumps, latency
+              heatmaps, and side-by-side run comparison.
             </p>
           </div>
           <div className="rounded-lg border border-slate-200/80 bg-slate-50/90 p-3 dark:border-slate-800 dark:bg-slate-950/70">
             <div className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-800 dark:text-slate-200">
               <Sparkles className="h-3.5 w-3.5 text-violet-600 dark:text-violet-400" aria-hidden="true" />
-              <span>3. MFA &amp; AI Triage</span>
+              <span>3. MFA, Exceptions &amp; AI Triage</span>
             </div>
             <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-              Checks live WebAuthn/OATH/Push devices and explains script or flow failures.
+              Correlates live WebAuthn/OATH/Push devices, flags runtime script errors, explains root
+              causes with AI, and exports shareable tickets.
             </p>
           </div>
         </div>
