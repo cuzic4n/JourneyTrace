@@ -97,7 +97,17 @@ Environment variables:
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (PKCE S256). |
 | `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support` roles (`OIDC_GROUPS_CLAIM` defaults to `groups`). |
 
-### 2. Build & Start the Stack
+### 2. Start with Prebuilt Docker Hub Image (Fastest) or Build from Source
+
+Option A — Pull the prebuilt multi-arch (`linux/amd64` + `linux/arm64`) image from Docker Hub without compiling locally:
+
+```bash
+docker compose -f docker-compose.prebuilt.yml up -d
+```
+
+*(Or pull the image standalone with `docker pull cuzic4n/journeytrace:latest`.)*
+
+Option B — Build locally from source:
 
 ```bash
 docker compose up -d --build
@@ -165,6 +175,23 @@ PingOne AIC dev/sandbox tenants often hibernate outside business hours and take 
 ## Security & Audit Log Viewer
 
 IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
+
+---
+
+## CI/CD: Automated Multi-Arch Docker Hub Builds
+
+Every push to `main` (or version tag `v*.*.*`) triggers [`.github/workflows/docker-publish.yml`](.github/workflows/docker-publish.yml), which:
+
+1. Runs ESLint, `tsc --noEmit`, and the Vitest suite on `ubuntu-latest`.
+2. Builds `linux/amd64` on `ubuntu-latest` and `linux/arm64` on `ubuntu-24.04-arm` natively (no slow QEMU emulation).
+3. Merges both architecture digests into a unified multi-arch manifest list on Docker Hub tagged with `latest`, `sha-<commit>`, and semantic version tags (`v1.2.3`, `1.2`).
+
+**Required GitHub Repository Secrets** (`Settings → Secrets and variables → Actions`):
+
+| Secret | Description |
+| --- | --- |
+| `DOCKERHUB_USERNAME` | Your Docker Hub username (image publishes to `<username>/journeytrace`). |
+| `DOCKERHUB_TOKEN` | A Docker Hub Access Token with **Read & Write** scope (`Account Settings → Security → New Access Token`). |
 
 ---
 

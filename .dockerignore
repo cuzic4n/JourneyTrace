@@ -9,3 +9,4 @@ node_modules
 coverage
 *.tsbuildinfo
 npm-debug.log*
+.github
