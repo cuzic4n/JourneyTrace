@@ -268,7 +268,7 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
           { status: 200 },
         );
       }
-      if (url.endsWith('/openidm/managed/alpha_user/uuid-999')) {
+      if (new URL(url).pathname === '/openidm/managed/alpha_user/uuid-999') {
         return new Response(
           JSON.stringify({
             _id: 'uuid-999',
@@ -521,5 +521,71 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
     sessionsStatus = 403;
     const withoutSessions = await getUserSnapshot(tenant, 'usr-ctx-1');
     expect(withoutSessions.activeSessionCount).toBeUndefined();
+  });
+
+  it('deduplicates overlapping org refs and translates raw organization/role UUIDs into names with graceful fallback', async () => {
+    const tenant = await makeTenantWithKey();
+    const orgUuid1 = '4bd31ee8-7cdd-46be-a295-9ffcc644311a';
+    const orgUuid2 = 'fdad4339-3560-49a7-be97-b718410a1574';
+    const orgUuidMissing = 'cdeec2f1-dcfa-4911-b0ba-cf4b87b06be1';
+    const roleUuid = '8190b89d-8b9f-4aa8-855d-f26d41c0a991';
+    const orgQueryFilters: string[] = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/usr-uuid-orgs') {
+        return new Response(
+          JSON.stringify({
+            _id: 'usr-uuid-orgs',
+            userName: 'chico',
+            mail: 'cuzic4n@gmail.com',
+            accountStatus: 'active',
+            // Expanded org 1 plus overlapping raw UUIDs in memberOfOrgIDs for org 1, org 2, and orgMissing
+            memberOfOrg: [{ _ref: `managed/alpha_organization/${orgUuid1}`, name: 'Visa Corp' }],
+            memberOfOrgIDs: [orgUuid1, orgUuid2, orgUuidMissing],
+            effectiveRoles: [{ _ref: `internal/role/${roleUuid}` }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_organization') {
+        orgQueryFilters.push(parsed.searchParams.get('_queryFilter') ?? '');
+        return new Response(
+          JSON.stringify({
+            result: [{ _id: orgUuid2, name: 'Partner Sandbox' }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname === '/openidm/internal/role') {
+        return new Response('Forbidden', { status: 403 });
+      }
+      if (parsed.pathname.includes('/devices/2fa/')) {
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/sessions')) {
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const snapshot = await getUserSnapshot(tenant, 'usr-uuid-orgs');
+    expect(orgQueryFilters).toHaveLength(1);
+    expect(orgQueryFilters[0]).not.toContain(orgUuid1);
+    expect(orgQueryFilters[0]).toContain(`_id eq "${orgUuid2}"`);
+    expect(orgQueryFilters[0]).toContain(`_id eq "${orgUuidMissing}"`);
+
+    expect(snapshot.organizations).toEqual([
+      { id: `managed/alpha_organization/${orgUuid1}`, name: 'Visa Corp' },
+      { id: orgUuid2, name: 'Partner Sandbox' },
+      { id: orgUuidMissing, name: orgUuidMissing },
+    ]);
+    // Unresolvable internal/role 403 falls back cleanly without breaking snapshot
+    expect(snapshot.roles).toEqual([{ id: `internal/role/${roleUuid}`, name: roleUuid }]);
   });
 });

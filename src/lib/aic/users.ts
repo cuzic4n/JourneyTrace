@@ -53,6 +53,41 @@ const MFA_FACTOR_PATH_SEGMENT: Record<MfaFactorType, string> = {
 };
 const SAFE_OBJECT_NAME_RE = /^[a-zA-Z0-9_-]+$/;
 const SAFE_ATTRIBUTE_NAME_RE = /^[a-zA-Z_][a-zA-Z0-9_.-]*$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const USER_SNAPSHOT_FIELDS =
+  '*,memberOfOrg/_id,memberOfOrg/name,memberOfOrg/description,effectiveRoles/_id,effectiveRoles/name,roles/_id,roles/name,effectiveGroups/_id,effectiveGroups/name,authzRoles/_id,authzRoles/name';
+
+interface ExtractedMembershipItem extends UserMembershipItem {
+  canonicalId: string;
+  refPath?: string;
+}
+
+function extractCanonicalId(rawId: string): string {
+  const clean = rawId.trim();
+  if (clean.includes('/') && !clean.includes('=')) {
+    const last = clean.split('/').pop()?.trim();
+    if (last) return last;
+  }
+  return clean;
+}
+
+function isUnresolvedMembershipLabel(label: string, id: string, canonicalId: string): boolean {
+  const clean = label.trim();
+  return !clean || clean === id || clean === canonicalId || UUID_RE.test(clean);
+}
+
+function parseCollectionFromRef(refPath: string | undefined): string | null {
+  if (!refPath) return null;
+  const parts = refPath.split('/').filter(Boolean);
+  if (
+    parts.length >= 3 &&
+    (parts[0] === 'managed' || parts[0] === 'internal') &&
+    SAFE_OBJECT_NAME_RE.test(parts[1]!)
+  ) {
+    return `${parts[0]}/${parts[1]}`;
+  }
+  return null;
+}
 
 /**
  * Escapes control characters, backslashes, and double quotes before interpolating
@@ -158,9 +193,9 @@ const SAFE_PROFILE_ATTRIBUTE_KEYS = [
 function extractMemberships(
   row: Record<string, unknown>,
   keys: readonly string[],
-): UserMembershipItem[] {
-  const seen = new Set<string>();
-  const items: UserMembershipItem[] = [];
+): ExtractedMembershipItem[] {
+  const byCanonicalId = new Map<string, ExtractedMembershipItem>();
+  const orderedKeys: string[] = [];
 
   for (const key of keys) {
     const raw = row[key];
@@ -169,10 +204,14 @@ function extractMemberships(
     for (const entry of raw) {
       let id = '';
       let name = '';
+      let refPath: string | undefined;
 
       if (typeof entry === 'string' && entry.trim()) {
         const clean = entry.trim();
         id = clean;
+        if (clean.includes('/') && !clean.includes('=')) {
+          refPath = clean;
+        }
         const commaPart = clean.split(',')[0] ?? clean;
         name = commaPart.replace(/^(?:cn|uid|ou)=/i, '').split('/').pop() || clean;
       } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
@@ -185,20 +224,48 @@ function extractMemberships(
             : null;
         const ref = pickString(obj, '_ref', '_refResourceId', '_id', 'id');
         const label =
-          pickString(obj, 'name', 'displayName', 'title', 'cn') ??
-          (refProps ? pickString(refProps, 'name', 'displayName', 'title') : null) ??
+          pickString(obj, 'name', 'displayName', 'title', 'cn', 'description') ??
+          (refProps ? pickString(refProps, 'name', 'displayName', 'title', 'description') : null) ??
           (ref ? ref.split('/').pop() ?? ref : null);
         id = ref ?? label ?? '';
         name = label ?? id;
+        const rawRef = pickString(obj, '_ref');
+        if (rawRef && rawRef.includes('/')) {
+          refPath = rawRef;
+        }
       }
 
-      if (!id || seen.has(id)) continue;
-      seen.add(id);
-      items.push({ id, name });
+      if (!id) continue;
+      const canonicalId = extractCanonicalId(id);
+      const existing = byCanonicalId.get(canonicalId);
+
+      if (!existing) {
+        const item: ExtractedMembershipItem = {
+          id,
+          name,
+          canonicalId,
+          ...(refPath ? { refPath } : {}),
+        };
+        byCanonicalId.set(canonicalId, item);
+        orderedKeys.push(canonicalId);
+      } else {
+        const existingResolved = !isUnresolvedMembershipLabel(
+          existing.name,
+          existing.id,
+          existing.canonicalId,
+        );
+        const incomingResolved = !isUnresolvedMembershipLabel(name, id, canonicalId);
+        if (!existingResolved && incomingResolved) {
+          existing.name = name;
+        }
+        if (!existing.refPath && refPath) {
+          existing.refPath = refPath;
+        }
+      }
     }
   }
 
-  return items;
+  return orderedKeys.map((k) => byCanonicalId.get(k)!);
 }
 
 function extractSafeProfileAttributes(
@@ -214,11 +281,87 @@ function extractSafeProfileAttributes(
   return attrs;
 }
 
+async function resolveMembershipNames(
+  tenant: TenantWithSecrets,
+  token: string,
+  items: ExtractedMembershipItem[],
+  defaultCollection: string,
+): Promise<UserMembershipItem[]> {
+  if (items.length === 0) {
+    return [];
+  }
+
+  const unresolved = items
+    .filter((item) => isUnresolvedMembershipLabel(item.name, item.id, item.canonicalId))
+    .slice(0, 25);
+
+  if (unresolved.length > 0) {
+    const byCollection = new Map<string, Set<string>>();
+    for (const item of unresolved) {
+      const collection = parseCollectionFromRef(item.refPath) ?? defaultCollection;
+      const bucket = byCollection.get(collection) ?? new Set<string>();
+      bucket.add(item.canonicalId);
+      byCollection.set(collection, bucket);
+    }
+
+    const resolvedLabels = new Map<string, string>();
+    await Promise.all(
+      Array.from(byCollection.entries()).map(async ([collection, idSet]) => {
+        const ids = Array.from(idSet);
+        if (ids.length === 0) return;
+        try {
+          const queryFilter = ids
+            .map((targetId) => `_id eq "${escapeCrestFilterValue(targetId)}"`)
+            .join(' or ');
+          const searchParams = new URLSearchParams({
+            _queryFilter: queryFilter,
+            _fields: '_id,name,displayName,cn,description',
+            _pageSize: String(ids.length),
+          });
+          const res = await aicFetch(tenant, `/openidm/${collection}?${searchParams.toString()}`, {
+            method: 'GET',
+            headers: {
+              authorization: `Bearer ${token}`,
+            },
+          });
+          const payload = (await res.json()) as { result?: unknown[] };
+          const rows = Array.isArray(payload.result) ? payload.result : [];
+          for (const rawRow of rows) {
+            if (!rawRow || typeof rawRow !== 'object' || Array.isArray(rawRow)) continue;
+            const row = rawRow as Record<string, unknown>;
+            const rowId = pickString(row, '_id', 'id');
+            const label = pickString(row, 'name', 'displayName', 'cn', 'description');
+            if (rowId && label) {
+              resolvedLabels.set(rowId, label);
+            }
+          }
+        } catch {
+          // Preserve raw identifier gracefully if collection lookup is unsupported or unauthorized
+        }
+      }),
+    );
+
+    return items.map((item) => ({
+      id: item.id,
+      name: resolvedLabels.get(item.canonicalId) ?? item.name,
+    }));
+  }
+
+  return items.map((item) => ({
+    id: item.id,
+    name: item.name,
+  }));
+}
+
 function parseIdmUserSummary(
   row: Record<string, unknown>,
   usernameAttribute: string,
   emailAttribute: string,
-): Omit<UserSnapshot, 'fetchedAt' | 'devices' | 'activeSessionCount'> {
+): Omit<UserSnapshot, 'fetchedAt' | 'devices' | 'activeSessionCount' | 'organizations' | 'roles' | 'groups'> & {
+  organizations: ExtractedMembershipItem[];
+  roles: ExtractedMembershipItem[];
+  groups: ExtractedMembershipItem[];
+} {
   const id = pickString(row, '_id', 'id') ?? '';
   const userName = pickString(row, usernameAttribute, 'userName') ?? id;
   const mail = pickString(row, emailAttribute, 'mail');
@@ -273,9 +416,9 @@ function parseIdmUserSummary(
     isExpired,
     lockoutUntil: lockoutUntil ?? null,
     accountExpiresAt,
-    ...(organizations.length > 0 ? { organizations } : {}),
-    ...(roles.length > 0 ? { roles } : {}),
-    ...(groups.length > 0 ? { groups } : {}),
+    organizations,
+    roles,
+    groups,
     ...(Object.keys(profileAttributes).length > 0 ? { profileAttributes } : {}),
   };
 }
@@ -421,22 +564,33 @@ export async function getUserSnapshot(
 ): Promise<UserSnapshot> {
   const trimmedUserId = assertSafePathSegment(userId, 'User ID', 'INVALID_USER_ID');
 
-  const { managedUserObject, usernameAttribute, emailAttribute } = resolveSchemaConfig(tenant);
+  const { realm, managedUserObject, usernameAttribute, emailAttribute } = resolveSchemaConfig(tenant);
   const token = await getServiceAccountAccessToken(tenant);
 
   const fetchIdmById = async (targetId: string): Promise<Record<string, unknown>> => {
     const safeTargetId = assertSafePathSegment(targetId, 'User ID', 'INVALID_USER_ID');
-    const res = await aicFetch(
-      tenant,
-      `/openidm/managed/${encodeURIComponent(managedUserObject)}/${encodeURIComponent(safeTargetId)}`,
-      {
+    const basePath = `/openidm/managed/${encodeURIComponent(managedUserObject)}/${encodeURIComponent(safeTargetId)}`;
+    const fieldsQuery = new URLSearchParams({ _fields: USER_SNAPSHOT_FIELDS }).toString();
+    try {
+      const res = await aicFetch(tenant, `${basePath}?${fieldsQuery}`, {
         method: 'GET',
         headers: {
           authorization: `Bearer ${token}`,
         },
-      },
-    );
-    return (await res.json()) as Record<string, unknown>;
+      });
+      return (await res.json()) as Record<string, unknown>;
+    } catch (err) {
+      if (err instanceof AicApiError && err.status === 400) {
+        const res = await aicFetch(tenant, basePath, {
+          method: 'GET',
+          headers: {
+            authorization: `Bearer ${token}`,
+          },
+        });
+        return (await res.json()) as Record<string, unknown>;
+      }
+      throw err;
+    }
   };
 
   let idmRow: Record<string, unknown>;
@@ -454,11 +608,16 @@ export async function getUserSnapshot(
     }
   }
 
-  const profile = parseIdmUserSummary(idmRow, usernameAttribute, emailAttribute);
+  const {
+    organizations: rawOrganizations,
+    roles: rawRoles,
+    groups: rawGroups,
+    ...restProfile
+  } = parseIdmUserSummary(idmRow, usernameAttribute, emailAttribute);
 
   const candidateLookupIds: string[] = [];
   const seenCandidateIds = new Set<string>();
-  for (const rawCandidate of [trimmedUserId, profile.userName, profile.id]) {
+  for (const rawCandidate of [trimmedUserId, restProfile.userName, restProfile.id]) {
     const trimmedCandidate = rawCandidate.trim();
     if (!trimmedCandidate) {
       continue;
@@ -472,6 +631,12 @@ export async function getUserSnapshot(
 
   let factorResults: Array<{ notFound: boolean; devices: SafeMfaDevice[] }> = [];
   let recognizedAmLookupId: string | null = null;
+  const membershipsPromise = Promise.all([
+    resolveMembershipNames(tenant, token, rawOrganizations, `managed/${realm}_organization`),
+    resolveMembershipNames(tenant, token, rawRoles, `managed/${realm}_role`),
+    resolveMembershipNames(tenant, token, rawGroups, `managed/${realm}_group`),
+  ]);
+
   for (const lookupId of candidateLookupIds) {
     factorResults = await Promise.all(
       MFA_FACTORS.map((factor) => fetch2faFactorDevices(tenant, token, lookupId, factor)),
@@ -484,14 +649,20 @@ export async function getUserSnapshot(
     }
   }
 
-  const activeSessionCount = recognizedAmLookupId
-    ? await fetchActiveSessionCount(tenant, token, recognizedAmLookupId)
-    : null;
+  const [[organizations, roles, groups], activeSessionCount] = await Promise.all([
+    membershipsPromise,
+    recognizedAmLookupId
+      ? fetchActiveSessionCount(tenant, token, recognizedAmLookupId)
+      : Promise.resolve(null),
+  ]);
 
   const devices = factorResults.flatMap((result) => result.devices);
 
   return {
-    ...profile,
+    ...restProfile,
+    ...(organizations.length > 0 ? { organizations } : {}),
+    ...(roles.length > 0 ? { roles } : {}),
+    ...(groups.length > 0 ? { groups } : {}),
     fetchedAt: new Date().toISOString(),
     devices,
     ...(activeSessionCount !== null ? { activeSessionCount } : {}),

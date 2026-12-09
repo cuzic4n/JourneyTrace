@@ -312,7 +312,7 @@ export function UserMfaSnapshotView({
                 {snapshot.organizations.map((org) => (
                   <span
                     key={org.id}
-                    title={org.id}
+                    title={org.name !== org.id ? `${org.name} · ${org.id}` : org.id}
                     className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     {org.name}
@@ -331,7 +331,7 @@ export function UserMfaSnapshotView({
                 {snapshot.roles.map((role) => (
                   <span
                     key={role.id}
-                    title={role.id}
+                    title={role.name !== role.id ? `${role.name} · ${role.id}` : role.id}
                     className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     {role.name}
@@ -350,7 +350,7 @@ export function UserMfaSnapshotView({
                 {snapshot.groups.map((grp) => (
                   <span
                     key={grp.id}
-                    title={grp.id}
+                    title={grp.name !== grp.id ? `${grp.name} · ${grp.id}` : grp.id}
                     className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                   >
                     {grp.name}
