@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react';
 import { ShieldCheck } from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 
 interface AuthShellProps {
   title: string;
@@ -11,7 +12,10 @@ interface AuthShellProps {
 
 export function AuthShell({ title, subtitle, badge, children, footer }: AuthShellProps) {
   return (
-    <main className="flex min-h-screen flex-col items-center justify-center px-4 py-12">
+    <main className="relative flex min-h-screen flex-col items-center justify-center px-4 py-12">
+      <div className="absolute right-4 top-4">
+        <ThemeToggle showLabels />
+      </div>
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
           <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">

@@ -5,6 +5,7 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Bell, LogOut, ScrollText, Server, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import type { SessionUser } from '@/lib/auth/session';
 
 interface SettingsShellProps {
@@ -111,6 +112,7 @@ export function SettingsShell({
           </div>
 
           <div className="flex items-center gap-3">
+            <ThemeToggle />
             <div className="text-right text-xs">
               <div className="font-medium text-slate-900 dark:text-slate-100">{user.name}</div>
               <div className="text-slate-500 dark:text-slate-400">

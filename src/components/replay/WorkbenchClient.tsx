@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
+import { ThemeToggle } from '@/components/ThemeToggle';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
@@ -1910,6 +1911,8 @@ export function WorkbenchClient({
               <Bot className="h-3.5 w-3.5" aria-hidden="true" />
               <span>AI Debugger</span>
             </button>
+
+            <ThemeToggle />
 
             <div className="hidden h-5 w-px bg-slate-200 dark:bg-slate-800 sm:block" aria-hidden="true" />
 

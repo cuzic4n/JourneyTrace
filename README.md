@@ -16,6 +16,7 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 - **Side-by-Side Run Comparison:** Click **Compare** on any run card or in the scrubber to align a baseline run and target run step-by-step, highlighting the exact first divergence node/outcome, step deltas, and duration deltas.
 - **Shareable Deep-Links & Ticket Summary:** Syncs selected tenant, realm, run, and step to the URL (`?tenant=...&realm=...&run=...&step=...`) with a one-click **Copy Link** button, plus a one-click **Copy Ticket** button that builds a redacted Markdown incident report for Jira, ServiceNow, or Slack.
 - **Run Identity & Sync Awareness:** Displays the full `trackingId` in the run list and top bar, highlights the active `Viewing` / `Loading…` run, and dims/overlays the canvas while switching traces so large trees never leave stale state unflagged.
+- **Persistent Light / Dark / System Theme:** Toggle between **Light**, **Dark**, and **System** directly from the workbench header, settings pages, or sign-in screens with zero flash on reload.
 - **Transaction Log Fallback:** If a tree definition cannot be fetched or synced yet, JourneyTrace still reconstructs and displays the correlated step-by-step transaction logs.
 
 ### Failure Unwinding & Runtime Exception Surfacing

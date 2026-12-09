@@ -1,9 +1,19 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
   color-scheme: light dark;
   --surface-bg: light-dark(#f8fafc, #0b1120);
   --surface-fg: light-dark(#0f172a, #e2e8f0);
+}
+
+html.light {
+  color-scheme: light;
+}
+
+html.dark {
+  color-scheme: dark;
 }
 
 body {
@@ -21,4 +31,20 @@ dialog::backdrop {
   overscroll-behavior: contain;
   background-color: rgb(15 23 42 / 0.6);
   backdrop-filter: blur(2px);
+}
+
+.dark .react-flow__controls {
+  border-color: rgb(51 65 85);
+  background-color: rgb(15 23 42 / 0.92);
+}
+
+.dark .react-flow__controls-button {
+  background-color: rgb(15 23 42);
+  border-bottom-color: rgb(51 65 85);
+  color: rgb(226 232 240);
+  fill: rgb(226 232 240);
+}
+
+.dark .react-flow__controls-button:hover {
+  background-color: rgb(30 41 59);
 }
