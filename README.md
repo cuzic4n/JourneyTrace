@@ -52,10 +52,9 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 - **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (38 test files, 245 tests).
 - **Container Startup:** Single self-contained `Dockerfile` (`node:24-alpine`) paired with PostgreSQL 16 (`docker-compose.yml`). On container boot, `docker-entrypoint.sh` executes `scripts/migrate.mjs` to apply `drizzle/*.sql` before launching `server.js`.
 - **Role-Based Access Control (RBAC):**
-  - `iam_engineer`: Full administrative access — manage AIC tenants, additional realms & schedules (`/settings/tenants`), configure failure spike webhook alerts (`/settings/alerts`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
+  - `iam_engineer`: Full administrative access — manage AIC tenants, additional realms & schedules (`/settings/tenants`), configure Corporate SSO (`/settings/sso`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
   - `tier2_support`: Operational troubleshooting — search runs, replay journeys, inspect user/MFA state, and use the AI Debugger with server-side redaction (script source code, raw diagnostic payloads, and tenant secrets are stripped before reaching the browser or LLM tools).
 - **OIDC / Corporate SSO Login (`/settings/sso` or `.env`):** Optional PKCE (`S256`) OpenID Connect login (`/api/auth/oidc/login` + `/api/auth/oidc/callback`) mapping IdP group claims (`OIDC_ENGINEER_GROUPS`, `OIDC_SUPPORT_GROUPS`) directly to `iam_engineer` and `tier2_support`. Configurable either via `.env` variables for automated deployments or live in the **SSO / OIDC** (`/settings/sso`) Admin UI (with AES-256-GCM encrypted client secret and one-click fallback to `.env`).
-- **Failure Spike Webhook Alerts (`/settings/alerts`):** Configure failure-rate rules per tenant/journey with encrypted HTTPS Slack/Teams webhook targets (SSRF-guarded) and on-demand or webhook evaluation (`/api/alerts/:id/evaluate`).
 - **Encrypted Multi-Tenant Secrets:** PingOne AIC Service Account JWKs and Log API secrets are encrypted at rest with AES-256-GCM (`TENANT_ENCRYPTION_KEY`) and are write-only via API/UI.
 - **SSRF & Cookie Hardening:** Outbound AIC requests enforce HTTPS-only DNS/IP validation (and optional `TENANT_ALLOWED_DOMAIN_SUFFIXES`), paired with PostgreSQL-backed 256-bit hashed session cookies.
 - **Immutable Audit Trail (`/settings/audit`):** Records authentication, tenant admin, journey sync, run lookup, trace inspection, user snapshot, and AI debug events in `audit_logs`. Target identifiers (`username`, `mail`, `userId`) are stored in plaintext by default for easier troubleshooting, or normalized and SHA-256 hashed when `AUDIT_HASH_TARGETS=true`.
@@ -176,19 +175,18 @@ PingOne AIC dev/sandbox tenants often hibernate outside business hours and take 
 - Use **Test Connection** to probe `/am/json/serverinfo/*`.
 - When AIC returns `502`, `503`, `504`, or times out, the workbench displays a **"Tenant appears asleep or warming up (~20 min after spin-up)"** banner with a retry action while previously synced journey diagrams remain viewable from PostgreSQL (`journey_cache`).
 
-### 4. Multi-Realm Switching, OIDC SSO & Failure Spike Alerts
+### 4. Multi-Realm Switching & OIDC SSO
 
 - **Multi-Realm Support:** In `/settings/tenants`, add comma-separated **Additional Realms** (e.g. `bravo, root`) alongside your tenant's primary realm (`alpha`). A **Realm** switcher automatically appears in the top tenant bar, scoping journey tree sync/cache lookups, IDM managed objects (`<realm>_user` or your custom object), user snapshots, and search queries to the active realm without duplicating Service Account or Log API credentials.
 - **Corporate SSO (OIDC + PKCE):** Configure either in the **SSO / OIDC** (`/settings/sso`) Admin UI (paste your IdP's `.well-known/openid-configuration` URL to auto-populate endpoints and fields) or via `.env` (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL`). Register `<APP_BASE_URL>/api/auth/oidc/callback` as your IdP redirect URI, and map IdP group names to `iam_engineer` / `tier2_support` via `OIDC_ENGINEER_GROUPS` and `OIDC_SUPPORT_GROUPS` (or set `OIDC_DEFAULT_ROLE=deny` to require explicit group membership).
   - **Important (Token Endpoint Authentication Method):** Set your IdP OAuth2 client's **Token Endpoint Authentication Method** to **`client_secret_post`** (not `Basic` / `client_secret_basic`). Leaving it set to `Basic` triggers `"Invalid authentication method for accessing this endpoint."` after approving consent.
   - Keep **Scopes** as `openid profile email` unless your IdP specifically requires an extra `groups` scope (JourneyTrace automatically reads `groups` from the ID token or `/userinfo` without needing a `groups` scope).
-- **Failure Spike Alerts (`/settings/alerts`):** IAM Engineers can create failure-rate threshold rules (`windowMinutes`, `failureRateThresholdPct`, `minRuns`, optional `treeName`) with AES-256-GCM encrypted, SSRF-validated HTTPS Slack/Teams webhooks. Test rules anytime via **Evaluate Now** / **Test Webhook** or wire `POST /api/alerts/:id/evaluate` into an external scheduler/cron.
 
 ---
 
 ## Security & Audit Log Viewer
 
-IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `auth.oidc_login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, `alert.create`, `alert.evaluate`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
+IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `auth.oidc_login`, `sso.update`, `sso.reset`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
 
 ---
 

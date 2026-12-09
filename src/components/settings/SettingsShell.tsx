@@ -4,13 +4,13 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, Bell, KeyRound, LogOut, ScrollText, Server, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, KeyRound, LogOut, ScrollText, Server, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { SessionUser } from '@/lib/auth/session';
 
 interface SettingsShellProps {
   user: SessionUser;
-  activeTab: 'tenants' | 'users' | 'audit' | 'alerts' | 'sso' | 'restricted';
+  activeTab: 'tenants' | 'users' | 'audit' | 'sso' | 'restricted';
   title: string;
   description: string;
   children: ReactNode;
@@ -94,18 +94,6 @@ export function SettingsShell({
                 >
                   <ScrollText className="h-4 w-4" aria-hidden="true" />
                   <span>Audit Logs</span>
-                </Link>
-                <Link
-                  href="/settings/alerts"
-                  aria-current={activeTab === 'alerts' ? 'page' : undefined}
-                  className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                    activeTab === 'alerts'
-                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
-                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
-                  }`}
-                >
-                  <Bell className="h-4 w-4" aria-hidden="true" />
-                  <span>Alerts</span>
                 </Link>
                 <Link
                   href="/settings/sso"

@@ -1,6 +1,5 @@
 import {
   boolean,
-  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -132,27 +131,6 @@ export const savedQueries = pgTable('saved_queries', {
     .notNull()
     .references(() => users.id, { onDelete: 'cascade' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-});
-
-export const alertRules = pgTable('alert_rules', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  tenantId: uuid('tenant_id')
-    .notNull()
-    .references(() => tenants.id, { onDelete: 'cascade' }),
-  name: text('name').notNull(),
-  treeName: text('tree_name'),
-  windowMinutes: integer('window_minutes').notNull().default(15),
-  failureRateThresholdPct: integer('failure_rate_threshold_pct').notNull().default(25),
-  minRuns: integer('min_runs').notNull().default(5),
-  webhookUrlEnc: text('webhook_url_enc').notNull(),
-  enabled: boolean('enabled').notNull().default(true),
-  lastEvaluatedAt: timestamp('last_evaluated_at', { withTimezone: true }),
-  lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
-  lastStatus: text('last_status'),
-  lastSummary: text('last_summary'),
-  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
-  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
 
 export const oidcSettings = pgTable('oidc_settings', {
