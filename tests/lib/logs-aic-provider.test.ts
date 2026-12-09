@@ -986,4 +986,93 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     });
     expect(demoMatches.map((r) => r.trackingId)).toEqual(['trk-demo-script-fail-001']);
   });
+
+  it('tails /monitoring/logs/tail with _pagedResultsCookie cursor, filters, and expired-cookie self-heal', async () => {
+    const tenant = await makeTenant();
+    const seenTailUrls: URL[] = [];
+    let callNum = 0;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname !== '/monitoring/logs/tail') {
+        return new Response('Unexpected path', { status: 404 });
+      }
+      seenTailUrls.push(parsed);
+      callNum += 1;
+
+      if (callNum === 1) {
+        return new Response(
+          JSON.stringify({
+            pagedResultsCookie: 'tail-cursor-1',
+            result: [
+              {
+                timestamp: '2026-12-08T22:00:01.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-tail-internal/0',
+                  trackingIds: ['trk-tail-internal'],
+                  principal: 'svc-internal',
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'FRServiceAccountInternal' } }],
+                },
+              },
+              {
+                timestamp: '2026-12-08T22:00:05.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-tail-1/0',
+                  trackingIds: ['trk-tail-1'],
+                  principal: 'admin@hertz.com',
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+
+      if (callNum === 2 && parsed.searchParams.get('_pagedResultsCookie') === 'stale-cookie') {
+        return new Response(JSON.stringify({ message: 'Expired cookie' }), { status: 400 });
+      }
+
+      return new Response(
+        JSON.stringify({
+          pagedResultsCookie: 'tail-cursor-fresh',
+          result: [
+            {
+              timestamp: '2026-12-08T22:00:15.000Z',
+              source: 'am-authentication',
+              payload: {
+                eventName: 'AM-TREE-LOGIN-COMPLETED',
+                transactionId: 'tx-tail-2/0',
+                trackingIds: ['trk-tail-2'],
+                principal: 'alice@example.com',
+                result: 'FAILED',
+                entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+              },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const first = await provider.tailRuns({ query: 'hertz*' });
+    expect(seenTailUrls[0].searchParams.get('source')).toBe('am-authentication');
+    expect(seenTailUrls[0].searchParams.get('_pagedResultsCookie')).toBeNull();
+    expect(first.pagedResultsCookie).toBe('tail-cursor-1');
+    expect(first.runs.map((r) => r.trackingId)).toEqual(['trk-tail-1']);
+
+    // Simulate expired cursor on next poll -> automatically retries without cookie
+    const recovered = await provider.tailRuns({ cookie: 'stale-cookie' });
+    expect(seenTailUrls[1].searchParams.get('_pagedResultsCookie')).toBe('stale-cookie');
+    expect(seenTailUrls[2].searchParams.get('_pagedResultsCookie')).toBeNull();
+    expect(recovered.pagedResultsCookie).toBe('tail-cursor-fresh');
+    expect(recovered.runs.map((r) => r.trackingId)).toEqual(['trk-tail-2']);
+  });
 });

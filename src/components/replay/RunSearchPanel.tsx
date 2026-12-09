@@ -54,7 +54,9 @@ interface RunSearchPanelProps {
   searchError: string | null;
   hasSearched: boolean;
   liveTailActive?: boolean;
-  onToggleLiveTail?: () => void;
+  liveTailLastPollAt?: string | null;
+  liveTailError?: string | null;
+  onToggleLiveTail?: (criteria?: RunSearchCriteria) => void;
   newRunTrackingIds?: ReadonlySet<string>;
   savedQueries?: SavedQueryRecord[];
   onSaveQuery?: (input: {
@@ -141,6 +143,8 @@ export function RunSearchPanel({
   searchError,
   hasSearched,
   liveTailActive = false,
+  liveTailLastPollAt = null,
+  liveTailError = null,
   onToggleLiveTail,
   newRunTrackingIds,
   savedQueries = [],
@@ -307,12 +311,20 @@ export function RunSearchPanel({
             {onToggleLiveTail ? (
               <button
                 type="button"
-                onClick={onToggleLiveTail}
+                onClick={() =>
+                  onToggleLiveTail({
+                    query: query.trim(),
+                    queryType,
+                    preset: windowMode === 'custom' ? '15m' : windowMode,
+                    ...(treeFilter.trim() ? { treeName: treeFilter.trim() } : {}),
+                    ...(errorText.trim() ? { errorText: errorText.trim() } : {}),
+                  })
+                }
                 aria-pressed={liveTailActive}
                 title={
                   liveTailActive
-                    ? 'Stop live polling every 10s'
-                    : 'Auto-poll every 10s for new test logins'
+                    ? 'Stop tailing /monitoring/logs/tail'
+                    : 'Stream arriving logins via /monitoring/logs/tail every 5s (and immediately on tab return)'
                 }
                 className={`inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
                   liveTailActive
@@ -341,6 +353,37 @@ export function RunSearchPanel({
             ) : null}
           </div>
         </div>
+
+        {liveTailActive ? (
+          <div
+            role="status"
+            data-testid="live-tail-status"
+            className={`mt-2 flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5 text-[11px] ${
+              liveTailError
+                ? 'border-rose-200 bg-rose-50/90 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-200'
+                : 'border-emerald-200 bg-emerald-50/90 text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200'
+            }`}
+          >
+            <span className="truncate font-medium">
+              {liveTailError
+                ? `Live Tail error: ${liveTailError}`
+                : isDemo
+                  ? 'Live Tail · Demo Sandbox'
+                  : 'Tailing /monitoring/logs/tail (5s)'}
+            </span>
+            {!liveTailError ? (
+              <span className="shrink-0 font-mono text-[10px] opacity-85">
+                {liveTailLastPollAt
+                  ? new Date(liveTailLastPollAt).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit',
+                    })
+                  : 'Connecting…'}
+              </span>
+            ) : null}
+          </div>
+        ) : null}
 
         <form onSubmit={handleSubmit} className="mt-3 space-y-2.5" noValidate>
           <div>

@@ -26,6 +26,19 @@ import {
 
 export const MAX_LOG_PAGES = 5;
 export const DEFAULT_LOG_PAGE_SIZE = 1000;
+
+export interface TailRunsParams {
+  cookie?: string;
+  query?: string;
+  treeName?: string;
+  realm?: string;
+}
+
+export interface TailRunsResult {
+  runs: JourneyRunSummary[];
+  pagedResultsCookie: string | null;
+  eventCount: number;
+}
 const TRANSACTION_BATCH_SIZE = 20;
 const DEBUG_WINDOW_PAD_MS = 5 * 60 * 1000;
 const REVERSE_DISCOVERY_SLICE_MS = [
@@ -168,6 +181,67 @@ async function queryMonitoringLogs(
   }
 
   return collected;
+}
+
+async function queryMonitoringLogsTail(
+  tenant: TenantWithSecrets,
+  source: 'am-authentication' | DebugLogSource,
+  cookie?: string,
+): Promise<{ events: RawAicLogEvent[]; pagedResultsCookie: string | null }> {
+  assertLogCredentials(tenant);
+
+  const params = new URLSearchParams({ source });
+  const trimmedCookie = cookie?.trim();
+  if (trimmedCookie) {
+    params.set('_pagedResultsCookie', trimmedCookie);
+  }
+
+  const res = await aicFetch(tenant, `/monitoring/logs/tail?${params.toString()}`, {
+    method: 'GET',
+    headers: {
+      'x-api-key': tenant.logApiKey,
+      'x-api-secret': tenant.logApiSecret,
+    },
+  });
+
+  let data: {
+    result?: unknown[];
+    pagedResultsCookie?: string | null;
+  };
+  try {
+    data = (await res.json()) as {
+      result?: unknown[];
+      pagedResultsCookie?: string | null;
+    };
+  } catch {
+    throw new AicApiError(
+      502,
+      'AIC returned invalid JSON from /monitoring/logs/tail',
+      'AIC_INVALID_RESPONSE',
+    );
+  }
+
+  const items = Array.isArray(data.result) ? data.result : [];
+  const events: RawAicLogEvent[] = [];
+  for (const item of items) {
+    if (item && typeof item === 'object' && !Array.isArray(item)) {
+      const record = item as RawAicLogEvent;
+      if (typeof record.source === 'string' && record.source.trim().length > 0) {
+        events.push(record);
+      } else {
+        events.push({ source, ...record });
+      }
+    } else if (typeof item === 'string') {
+      events.push({ source, payload: item });
+    }
+  }
+
+  const nextCookie =
+    typeof data.pagedResultsCookie === 'string' && data.pagedResultsCookie.trim().length > 0
+      ? data.pagedResultsCookie.trim()
+      : null;
+
+  return { events, pagedResultsCookie: nextCookie };
 }
 
 function extractEventTimeMs(event: RawAicLogEvent): number | null {
@@ -448,6 +522,51 @@ export class AicLogProvider implements LogProvider {
     }
 
     return runs;
+  }
+
+  async tailRuns(params: TailRunsParams = {}): Promise<TailRunsResult> {
+    let tailResponse: { events: RawAicLogEvent[]; pagedResultsCookie: string | null };
+    try {
+      tailResponse = await queryMonitoringLogsTail(
+        this.tenant,
+        'am-authentication',
+        params.cookie,
+      );
+    } catch (err) {
+      if (params.cookie?.trim() && err instanceof AicApiError && err.status === 400) {
+        // Cursor expired or rejected — reset to the default ~15s tail window
+        tailResponse = await queryMonitoringLogsTail(this.tenant, 'am-authentication');
+      } else {
+        throw err;
+      }
+    }
+
+    const treeFilter = params.treeName?.trim();
+    const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
+
+    let runs = summarizeRunsFromAuthEvents(tailResponse.events);
+    if (!allowHiddenInternal) {
+      runs = runs.filter((run) => !isHiddenAicInternalTree(run.treeName));
+    }
+    if (treeFilter) {
+      runs = runs.filter((run) => run.treeName === treeFilter);
+    }
+
+    const queryFilter = params.query?.trim().toLowerCase().replace(/\*+$/, '');
+    if (queryFilter) {
+      runs = runs.filter(
+        (run) =>
+          run.principal?.toLowerCase().includes(queryFilter) ||
+          run.trackingId.toLowerCase().includes(queryFilter) ||
+          run.transactionIds.some((tx) => tx.toLowerCase().includes(queryFilter)),
+      );
+    }
+
+    return {
+      runs,
+      pagedResultsCookie: tailResponse.pagedResultsCookie,
+      eventCount: tailResponse.events.length,
+    };
   }
 
   async getRunTrace(params: GetRunTraceParams): Promise<JourneyTrace> {

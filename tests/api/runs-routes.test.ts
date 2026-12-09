@@ -32,6 +32,7 @@ vi.mock('node:dns/promises', () => ({
 }));
 
 import { POST as searchRunsPost } from '@/app/api/tenants/[id]/runs/search/route';
+import { POST as tailRunsPost } from '@/app/api/tenants/[id]/runs/tail/route';
 import { GET as runTraceGet } from '@/app/api/tenants/[id]/runs/[trackingId]/route';
 
 const TENANT_ID = '11111111-1111-4111-8111-111111111111';
@@ -586,5 +587,89 @@ describe('Run search & trace API routes', () => {
       target_hash: null,
       tracking_id: null,
     });
+  });
+
+  it('POST /runs/tail enforces auth, proxies /monitoring/logs/tail with cursor pagination, and skips per-poll audit spam', async () => {
+    const unauthRes = await tailRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/tail`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(unauthRes.status).toBe(401);
+
+    await loginAs('iam_engineer', 'eng@example.com');
+    const tailUrls: URL[] = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs/tail') {
+        tailUrls.push(parsed);
+        const hasCookie = Boolean(parsed.searchParams.get('_pagedResultsCookie'));
+        return new Response(
+          JSON.stringify({
+            pagedResultsCookie: hasCookie ? 'cursor-2' : 'cursor-1',
+            result: hasCookie
+              ? []
+              : [
+                  {
+                    timestamp: '2026-12-08T22:01:00.000Z',
+                    source: 'am-authentication',
+                    payload: {
+                      eventName: 'AM-TREE-LOGIN-COMPLETED',
+                      transactionId: 'tx-tail-route-1',
+                      trackingIds: ['trk-tail-route-1'],
+                      principal: 'chico',
+                      result: 'SUCCESSFUL',
+                      entries: [{ info: { treeName: 'Login' } }],
+                    },
+                  },
+                ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const firstRes = await tailRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/tail`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: '', treeName: 'Login' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(firstRes.status).toBe(200);
+    const firstBody = (await firstRes.json()) as {
+      runs: Array<{ trackingId: string }>;
+      pagedResultsCookie: string | null;
+      mode: string;
+    };
+    expect(firstBody.mode).toBe('tail');
+    expect(firstBody.pagedResultsCookie).toBe('cursor-1');
+    expect(firstBody.runs.map((r) => r.trackingId)).toEqual(['trk-tail-route-1']);
+    expect(tailUrls[0].searchParams.get('source')).toBe('am-authentication');
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
+
+    const secondRes = await tailRunsPost(
+      new Request(`http://localhost:3000/api/tenants/${TENANT_ID}/runs/tail`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ cookie: 'cursor-1', query: '' }),
+      }),
+      { params: Promise.resolve({ id: TENANT_ID }) },
+    );
+    expect(secondRes.status).toBe(200);
+    const secondBody = (await secondRes.json()) as {
+      runs: Array<{ trackingId: string }>;
+      pagedResultsCookie: string | null;
+    };
+    expect(secondBody.pagedResultsCookie).toBe('cursor-2');
+    expect(secondBody.runs).toEqual([]);
+    expect(tailUrls[1].searchParams.get('_pagedResultsCookie')).toBe('cursor-1');
+    // Steady-state cursor poll does not insert additional audit rows
+    expect(fakeDbBundle.state.auditLogs).toHaveLength(1);
   });
 });

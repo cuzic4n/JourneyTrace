@@ -62,6 +62,7 @@ import {
   subscribeFirstTenantBannerDismissed,
 } from '@/lib/replay/onboarding';
 import type { RunStatusFilter, SavedQueryRecord } from '@/lib/replay/saved-queries';
+import { mergeTailedRuns } from '@/lib/replay/live-tail';
 import { buildTicketSummaryMarkdown } from '@/lib/replay/ticket-summary';
 import { getTrackingIdShortSuffix } from '@/lib/replay/tracking-id';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
@@ -220,6 +221,8 @@ export function WorkbenchClient({
   const [signingOut, setSigningOut] = useState(false);
 
   const [liveTailActive, setLiveTailActive] = useState(false);
+  const [liveTailLastPollAt, setLiveTailLastPollAt] = useState<string | null>(null);
+  const [liveTailError, setLiveTailError] = useState<string | null>(null);
   const [newRunTrackingIds, setNewRunTrackingIds] = useState<Set<string>>(() => new Set());
   const [savedQueries, setSavedQueries] = useState<SavedQueryRecord[]>([]);
   const [compareModalOpen, setCompareModalOpen] = useState(false);
@@ -289,6 +292,15 @@ export function WorkbenchClient({
   const lastSearchCriteriaRef = useRef<RunSearchCriteria | null>(null);
   const didHydrateDeepLinkRef = useRef(false);
   const compareRequestRef = useRef(0);
+  const tailCookieRef = useRef<string | null>(null);
+  const tailInFlightRef = useRef(false);
+  const selectedPresetRef = useRef(selectedPreset);
+  const activeDebugSourcesRef = useRef(activeDebugSources);
+
+  useEffect(() => {
+    selectedPresetRef.current = selectedPreset;
+    activeDebugSourcesRef.current = activeDebugSources;
+  }, [selectedPreset, activeDebugSources]);
 
   const selectedTenant =
     initialTenants.find((t) => t.id === selectedTenantId) ?? initialTenants[0] ?? null;
@@ -335,6 +347,10 @@ export function WorkbenchClient({
     setActivityEntries([]);
     setAsleepError(null);
     setLiveTailActive(false);
+    setLiveTailLastPollAt(null);
+    setLiveTailError(null);
+    tailCookieRef.current = null;
+    tailInFlightRef.current = false;
     setNewRunTrackingIds(new Set());
     setCompareModalOpen(false);
     setCompareTargetTrace(null);
@@ -576,6 +592,7 @@ export function WorkbenchClient({
     async (criteria: RunSearchCriteria) => {
       if (!selectedTenant) return;
       lastSearchCriteriaRef.current = criteria;
+      tailCookieRef.current = null;
       const reqId = ++activeRequestRef.current;
       setSearching(true);
       setSearchError(null);
@@ -1532,66 +1549,162 @@ export function WorkbenchClient({
     window.history.replaceState(null, '', nextPath);
   }, [selectedTenant, isDemo, activeRealm, trace?.run.trackingId, activeStepIndex, selectedPreset]);
 
-  // Live Tail auto-polling (10s interval when explicitly toggled on)
+  const handleToggleLiveTail = useCallback(
+    (criteria?: RunSearchCriteria) => {
+      if (criteria) {
+        lastSearchCriteriaRef.current = criteria;
+      }
+      tailCookieRef.current = null;
+      setLiveTailError(null);
+      if (liveTailActive) {
+        setLiveTailActive(false);
+        setLiveTailLastPollAt(null);
+      } else {
+        setLiveTailActive(true);
+      }
+    },
+    [liveTailActive],
+  );
+
+  // Live Tail polling via PingOne AIC /monitoring/logs/tail (or sliding search when errorText filter is active)
   useEffect(() => {
     if (!liveTailActive || !selectedTenant) return;
+
+    let cancelled = false;
+
+    async function pollTail() {
+      if (cancelled || tailInFlightRef.current || !selectedTenant) return;
+      tailInFlightRef.current = true;
+
+      try {
+        const criteria = lastSearchCriteriaRef.current ?? {
+          query: '',
+          queryType: 'auto' as const,
+          preset: selectedPresetRef.current,
+        };
+        const hasErrorTextFilter = Boolean(criteria.errorText?.trim());
+
+        const res = await fetch(
+          hasErrorTextFilter
+            ? `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/search`
+            : `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/tail`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(
+              hasErrorTextFilter
+                ? {
+                    query: criteria.query,
+                    queryType: criteria.queryType,
+                    preset: criteria.preset ?? selectedPresetRef.current,
+                    treeName: criteria.treeName,
+                    errorText: criteria.errorText,
+                    debugSources: activeDebugSourcesRef.current,
+                    ...(!isDemo ? { realm: activeRealm } : {}),
+                  }
+                : {
+                    cookie: tailCookieRef.current ?? undefined,
+                    query: criteria.query,
+                    treeName: criteria.treeName,
+                    ...(!isDemo ? { realm: activeRealm } : {}),
+                  },
+            ),
+          },
+        );
+
+        if (cancelled) return;
+
+        if (res.status === 401) {
+          setLiveTailActive(false);
+          router.push('/login');
+          return;
+        }
+
+        const data = (await res.json().catch(() => ({}))) as {
+          runs?: JourneyRunSummary[];
+          pagedResultsCookie?: string | null;
+          polledAt?: string;
+          window?: { beginTime: string; endTime: string };
+          error?: string;
+        };
+
+        if (cancelled) return;
+
+        if (!res.ok) {
+          setLiveTailError(data.error || `Live Tail failed (HTTP ${res.status})`);
+          return;
+        }
+
+        setLiveTailError(null);
+        setLiveTailLastPollAt(data.polledAt ?? new Date().toISOString());
+
+        if (!hasErrorTextFilter && typeof data.pagedResultsCookie === 'string' && data.pagedResultsCookie) {
+          tailCookieRef.current = data.pagedResultsCookie;
+        }
+        if (hasErrorTextFilter && data.window) {
+          setSearchWindow(data.window);
+        }
+
+        const incoming = Array.isArray(data.runs) ? data.runs : [];
+        setHasSearched(true);
+
+        if (incoming.length > 0) {
+          let newlyAdded: string[] = [];
+          setRuns((prev) => {
+            if (hasErrorTextFilter) {
+              const existingIds = new Set(prev.map((r) => r.trackingId));
+              newlyAdded = incoming
+                .filter((r) => !existingIds.has(r.trackingId))
+                .map((r) => r.trackingId);
+              return incoming;
+            }
+            const merged = mergeTailedRuns(prev, incoming);
+            newlyAdded = merged.newTrackingIds;
+            return merged.runs;
+          });
+          if (newlyAdded.length > 0) {
+            setNewRunTrackingIds((cur) => {
+              const next = new Set(cur);
+              for (const id of newlyAdded) next.add(id);
+              return next;
+            });
+          }
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setLiveTailError(
+            err instanceof Error ? err.message : 'Live Tail request failed — retrying.',
+          );
+        }
+      } finally {
+        tailInFlightRef.current = false;
+      }
+    }
+
+    // Immediate poll on activation so new logins appear right away without waiting 5s
+    void pollTail();
 
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
         return;
       }
-      const criteria = lastSearchCriteriaRef.current ?? {
-        query: '',
-        queryType: 'auto' as const,
-        preset: selectedPreset,
-      };
-      void fetch(
-        `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/search`,
-        {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({
-            ...criteria,
-            debugSources: activeDebugSources,
-            ...(!isDemo ? { realm: activeRealm } : {}),
-          }),
-        },
-      )
-        .then(async (res) => {
-          if (!res.ok) return;
-          const data = (await res.json().catch(() => ({}))) as {
-            runs?: JourneyRunSummary[];
-            window?: { beginTime: string; endTime: string };
-          };
-          const incoming = data.runs;
-          if (!Array.isArray(incoming)) return;
-          if (data.window) {
-            setSearchWindow(data.window);
-          }
-          setRuns((prev) => {
-            const existingIds = new Set(prev.map((r) => r.trackingId));
-            const brandNew = incoming
-              .filter((r) => !existingIds.has(r.trackingId))
-              .map((r) => r.trackingId);
-            if (brandNew.length > 0) {
-              setNewRunTrackingIds((cur) => {
-                const next = new Set(cur);
-                for (const id of brandNew) next.add(id);
-                return next;
-              });
-            }
-            return incoming;
-          });
-        })
-        .catch(() => {
-          // Silent background poll retry on next tick
-        });
-    }, 10_000);
+      void pollTail();
+    }, 5_000);
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'visible') {
+        void pollTail();
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
 
     return () => {
+      cancelled = true;
       window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
     };
-  }, [liveTailActive, selectedTenant, selectedPreset, activeDebugSources, isDemo, activeRealm]);
+  }, [liveTailActive, selectedTenant, isDemo, activeRealm, router]);
 
   async function handleCopyShareLink(): Promise<boolean> {
     if (
@@ -2044,7 +2157,9 @@ export function WorkbenchClient({
                 searchError={searchError}
                 hasSearched={hasSearched}
                 liveTailActive={liveTailActive}
-                onToggleLiveTail={() => setLiveTailActive((prev) => !prev)}
+                liveTailLastPollAt={liveTailLastPollAt}
+                liveTailError={liveTailError}
+                onToggleLiveTail={handleToggleLiveTail}
                 newRunTrackingIds={newRunTrackingIds}
                 savedQueries={savedQueries}
                 onSaveQuery={handleSaveQuery}
