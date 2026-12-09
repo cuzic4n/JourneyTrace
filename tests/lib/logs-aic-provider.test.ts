@@ -21,6 +21,7 @@ import {
   AicLogProvider,
   buildNewestFirstDiscoveryChunks,
   MAX_LOG_PAGES,
+  TREE_EVENT_QUERY_FILTER,
 } from '@/lib/logs/aic-provider';
 import { withTenantRealm } from '@/lib/tenants/repository';
 
@@ -535,7 +536,7 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     ).rejects.toSatisfy((err: unknown) => err instanceof HttpRequestError && err.status === 404);
   });
 
-  it('supports blank query recent-runs discovery by omitting _queryFilter, slicing newest-first, and defaulting limit to 50', async () => {
+  it('supports blank query recent-runs discovery by filtering to tree events, slicing newest-first, discarding Unknown noise, and keeping explicit search escape hatch', async () => {
     const tenant = await makeTenant();
     const seenUrls: URL[] = [];
 
@@ -620,10 +621,10 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     expect(seenUrls).toHaveLength(2);
     expect(seenUrls[0].searchParams.get('beginTime')).toBe('2026-12-07T08:00:00.000Z');
     expect(seenUrls[0].searchParams.get('endTime')).toBe('2026-12-07T09:00:00.000Z');
-    expect(seenUrls[0].searchParams.get('_queryFilter')).toBeNull();
+    expect(seenUrls[0].searchParams.get('_queryFilter')).toBe(TREE_EVENT_QUERY_FILTER);
     expect(seenUrls[1].searchParams.get('beginTime')).toBe('2026-12-07T07:00:00.000Z');
     expect(seenUrls[1].searchParams.get('endTime')).toBe('2026-12-07T08:00:00.000Z');
-    expect(seenUrls[1].searchParams.get('_queryFilter')).toBeNull();
+    expect(seenUrls[1].searchParams.get('_queryFilter')).toBe(TREE_EVENT_QUERY_FILTER);
     expect(runs).toHaveLength(2);
     expect(runs[0]).toMatchObject({
       trackingId: 'trk-recent-2',
@@ -1074,5 +1075,81 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     expect(seenTailUrls[2].searchParams.get('_pagedResultsCookie')).toBeNull();
     expect(recovered.pagedResultsCookie).toBe('tail-cursor-fresh');
     expect(recovered.runs.map((r) => r.trackingId)).toEqual(['trk-tail-2']);
+  });
+
+  it('discards Unknown OAuth2/Application client auth noise (e.g. RCSClient) in blank searchRuns & tailRuns while keeping explicit query escape hatch', async () => {
+    const tenant = await makeTenant();
+    const seenFilters: Array<string | null> = [];
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname.includes('/openidm/managed/')) {
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      if (parsed.pathname === '/monitoring/logs' || parsed.pathname === '/monitoring/logs/tail') {
+        seenFilters.push(parsed.searchParams.get('_queryFilter'));
+        return new Response(
+          JSON.stringify({
+            ...(parsed.pathname === '/monitoring/logs/tail'
+              ? { pagedResultsCookie: 'tail-next' }
+              : {}),
+            result: [
+              {
+                timestamp: '2026-12-09T04:36:34.914Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-LOGIN-COMPLETED',
+                  transactionId: 'tx-rcs-1/0',
+                  trackingIds: ['trk-rcs-1'],
+                  principal: 'RCSClient',
+                  result: 'FAILED',
+                  entries: [{ info: { moduleId: 'Application' } }],
+                },
+              },
+              {
+                timestamp: '2026-12-09T04:36:40.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-real-1/0',
+                  trackingIds: ['trk-real-1'],
+                  principal: 'cuzic4n@gmail.com',
+                  result: 'SUCCESSFUL',
+                  entries: [{ info: { treeName: 'Baseline-Start' } }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Unexpected', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const recent = await provider.searchRuns({
+      query: '',
+      beginTime: '2026-12-09T04:00:00.000Z',
+      endTime: '2026-12-09T05:00:00.000Z',
+    });
+    expect(seenFilters[0]).toBe(TREE_EVENT_QUERY_FILTER);
+    expect(recent.map((r) => r.trackingId)).toEqual(['trk-real-1']);
+
+    const tailedBlank = await provider.tailRuns({ query: '' });
+    expect(tailedBlank.runs.map((r) => r.trackingId)).toEqual(['trk-real-1']);
+
+    // Escape hatch: explicitly querying RCSClient still lets engineers inspect it
+    const explicitRcs = await provider.searchRuns({
+      query: 'RCSClient',
+      beginTime: '2026-12-09T04:00:00.000Z',
+      endTime: '2026-12-09T05:00:00.000Z',
+    });
+    expect(seenFilters[seenFilters.length - 1]).toContain('RCSClient');
+    expect(explicitRcs.map((r) => r.trackingId)).toContain('trk-rcs-1');
   });
 });

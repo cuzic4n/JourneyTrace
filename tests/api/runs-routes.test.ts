@@ -5,6 +5,7 @@ import { users } from '@/db/schema';
 import { encryptSecret } from '@/lib/crypto/secrets';
 import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
 import { clearAccessTokenCache } from '@/lib/aic/auth';
+import { TREE_EVENT_QUERY_FILTER } from '@/lib/logs/aic-provider';
 
 const mockCookieStore = {
   get: vi.fn<(name: string) => { value: string } | undefined>(),
@@ -581,7 +582,7 @@ describe('Run search & trace API routes', () => {
     const body = (await res.json()) as { runs: Array<{ trackingId: string }> };
     expect(body.runs).toHaveLength(1);
     expect(body.runs[0].trackingId).toBe('trk-openam-1');
-    expect(seenUrls[0].searchParams.get('_queryFilter')).toBeNull();
+    expect(seenUrls[0].searchParams.get('_queryFilter')).toBe(TREE_EVENT_QUERY_FILTER);
     expect(fakeDbBundle.state.auditLogs[0]).toMatchObject({
       action: 'runs.search',
       target_hash: null,

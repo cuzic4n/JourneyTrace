@@ -27,6 +27,8 @@ export async function POST(request: Request) {
             tokenEndpoint: metadata.token_endpoint,
             jwksUri: metadata.jwks_uri,
             ...(metadata.userinfo_endpoint ? { userinfoEndpoint: metadata.userinfo_endpoint } : {}),
+            ...(metadata.scopes_supported ? { scopesSupported: metadata.scopes_supported } : {}),
+            ...(metadata.claims_supported ? { claimsSupported: metadata.claims_supported } : {}),
           },
         },
         { status: 200 },

@@ -27,6 +27,29 @@ interface DiscoveredEndpoints {
   tokenEndpoint: string;
   jwksUri: string;
   userinfoEndpoint?: string;
+  scopesSupported?: string[];
+  claimsSupported?: string[];
+}
+
+function suggestProviderLabel(issuer: string): string {
+  try {
+    const host = new URL(issuer).hostname.toLowerCase();
+    if (host.includes('forgeblocks.com') || issuer.includes('/am/oauth2')) {
+      return 'PingOne AIC SSO';
+    }
+    if (host.includes('okta.com') || host.includes('oktapreview.com')) {
+      return 'Okta SSO';
+    }
+    if (host.includes('login.microsoftonline.com')) {
+      return 'Microsoft Entra SSO';
+    }
+    if (host.includes('accounts.google.com')) {
+      return 'Google Workspace SSO';
+    }
+    return `${host} SSO`;
+  } catch {
+    return 'Single Sign-On (OIDC)';
+  }
 }
 
 function parseCommaList(raw: string): string[] {
@@ -87,14 +110,15 @@ export function SsoSettingsClient({
     window.setTimeout(() => setCopiedCallback(false), 2000);
   }
 
-  async function handleTestDiscovery() {
-    const cleanIssuer = issuerUrl.trim();
+  async function handleTestDiscovery(overrideUrl?: string) {
+    const cleanIssuer = (overrideUrl ?? issuerUrl).trim();
     if (!cleanIssuer) {
-      setErrorMessage('Enter an OIDC Issuer URL before testing discovery.');
+      setErrorMessage('Enter an OIDC Discovery (.well-known) or Issuer URL first.');
       return;
     }
     setTesting(true);
     setErrorMessage(null);
+    setSaveMessage(null);
     setDiscovered(null);
 
     try {
@@ -112,7 +136,37 @@ export function SsoSettingsClient({
         setErrorMessage(data.error || `Discovery failed (HTTP ${res.status})`);
         return;
       }
-      setDiscovered(data.metadata);
+      const meta = data.metadata;
+      setDiscovered(meta);
+
+      // Auto-populate fields cleanly from the discovered OIDC metadata
+      const canonicalIssuer = meta.issuer.trim().replace(/\/+$/, '');
+      if (canonicalIssuer) {
+        setIssuerUrl(canonicalIssuer);
+      }
+
+      if (Array.isArray(meta.scopesSupported) && meta.scopesSupported.length > 0) {
+        const supportedSet = new Set(meta.scopesSupported);
+        const preferred = ['openid', 'profile', 'email', 'groups'].filter((s) =>
+          supportedSet.has(s),
+        );
+        if (preferred.length > 0) {
+          setScopes(preferred.join(' '));
+        }
+      }
+
+      if (Array.isArray(meta.claimsSupported) && meta.claimsSupported.length > 0) {
+        const claimsSet = new Set(meta.claimsSupported);
+        if (claimsSet.has('groups')) {
+          setGroupsClaim('groups');
+        } else if (claimsSet.has('roles')) {
+          setGroupsClaim('roles');
+        }
+      }
+
+      if (!providerLabel.trim() || providerLabel.trim() === 'Single Sign-On (OIDC)') {
+        setProviderLabel(suggestProviderLabel(canonicalIssuer || cleanIssuer));
+      }
     } catch {
       setErrorMessage('Network error while contacting the OIDC discovery endpoint.');
     } finally {
@@ -213,77 +267,107 @@ export function SsoSettingsClient({
 
   return (
     <div className="space-y-6">
-      {/* Configuration Source & Automation Compatibility Banner */}
-      <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-2.5">
+      {/* Configuration Source & Callback URI — Clean Two-Column Layout */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+        <section className="flex flex-col justify-between gap-4 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               {sourceBadge}
               {settings.updatedAt ? (
-                <span className="text-xs text-slate-500 dark:text-slate-400">
-                  Last updated {new Date(settings.updatedAt).toLocaleString()}
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Updated {new Date(settings.updatedAt).toLocaleString()}
                 </span>
               ) : null}
             </div>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-400">
-              JourneyTrace supports both automated <code className="font-mono">.env</code> / container
-              provisioning (<code className="font-mono">OIDC_ISSUER_URL</code>,{' '}
-              <code className="font-mono">OIDC_CLIENT_ID</code>,{' '}
-              <code className="font-mono">OIDC_CLIENT_SECRET</code>) and runtime changes below. Saving
-              in this UI encrypts the client secret with AES-256-GCM and overrides{' '}
-              <code className="font-mono">.env</code> immediately without restarting containers.
-            </p>
+
+            <ul className="space-y-1.5 text-xs leading-relaxed text-slate-600 dark:text-slate-400">
+              <li>
+                <strong className="font-semibold text-slate-800 dark:text-slate-200">
+                  Automation (.env):
+                </strong>{' '}
+                Works out of the box via{' '}
+                <code className="font-mono text-[11px]">OIDC_ISSUER_URL</code>,{' '}
+                <code className="font-mono text-[11px]">OIDC_CLIENT_ID</code>, and{' '}
+                <code className="font-mono text-[11px]">OIDC_CLIENT_SECRET</code>.
+              </li>
+              <li>
+                <strong className="font-semibold text-slate-800 dark:text-slate-200">
+                  Runtime UI override:
+                </strong>{' '}
+                Saving below encrypts the secret with AES-256-GCM and takes effect immediately
+                without restarting containers.
+              </li>
+            </ul>
           </div>
 
           {settings.hasDatabaseOverride ? (
+            <div className="border-t border-slate-100 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => void handleResetToEnv()}
+                disabled={resetting || saving}
+                className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              >
+                {resetting ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+                <span>
+                  {settings.hasEnvConfig ? 'Revert to .env Config' : 'Clear UI Configuration'}
+                </span>
+              </button>
+            </div>
+          ) : null}
+        </section>
+
+        <section className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 bg-white p-5 shadow-xs dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between gap-2">
+            <div>
+              <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                Redirect / Callback URI
+              </h2>
+              <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+                Register this exact URL in your Identity Provider OAuth2 client.
+              </p>
+            </div>
+            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+              PKCE S256
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/70">
+            <code className="min-w-0 flex-1 truncate font-mono text-xs text-slate-900 dark:text-slate-100">
+              {callbackUrl}
+            </code>
             <button
               type="button"
-              onClick={() => void handleResetToEnv()}
-              disabled={resetting || saving}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+              onClick={() => void handleCopyCallback()}
+              className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
             >
-              {resetting ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+              {copiedCallback ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
               ) : (
-                <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
               )}
-              <span>
-                {settings.hasEnvConfig ? 'Revert to .env Config' : 'Clear UI Configuration'}
-              </span>
+              <span>{copiedCallback ? 'Copied' : 'Copy URI'}</span>
             </button>
-          ) : null}
-        </div>
+          </div>
 
-        {/* Redirect URI Helper */}
-        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 dark:border-slate-800 dark:bg-slate-950/60">
-          <div className="min-w-0">
-            <div className="text-[11px] font-semibold text-slate-700 dark:text-slate-300">
-              Redirect / Callback URI (Register in your Identity Provider)
-            </div>
-            <div className="mt-0.5 truncate font-mono text-xs text-slate-800 dark:text-slate-200">
-              {callbackUrl}
-            </div>
-            {!configuredAppBaseUrl ? (
-              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400">
+          <p className="text-[11px] text-slate-500 dark:text-slate-400">
+            {configuredAppBaseUrl ? (
+              <>
+                Using configured <code className="font-mono">APP_BASE_URL</code>.
+              </>
+            ) : (
+              <>
                 Tip: Set <code className="font-mono">APP_BASE_URL</code> in{' '}
                 <code className="font-mono">.env</code> behind reverse proxies or load balancers.
-              </div>
-            ) : null}
-          </div>
-          <button
-            type="button"
-            onClick={() => void handleCopyCallback()}
-            className="inline-flex min-h-8 shrink-0 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-          >
-            {copiedCallback ? (
-              <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
-            ) : (
-              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              </>
             )}
-            <span>{copiedCallback ? 'Copied' : 'Copy URI'}</span>
-          </button>
-        </div>
-      </section>
+          </p>
+        </section>
+      </div>
 
       {errorMessage ? (
         <div
@@ -337,7 +421,7 @@ export function SsoSettingsClient({
               htmlFor="oidc-issuer-url"
               className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
             >
-              OIDC Issuer URL
+              OIDC Discovery / Issuer URL
             </label>
             <div className="mt-1.5 flex flex-wrap gap-2">
               <input
@@ -345,7 +429,15 @@ export function SsoSettingsClient({
                 type="url"
                 value={issuerUrl}
                 onChange={(e) => setIssuerUrl(e.target.value)}
-                placeholder="https://openam-yourtenant.forgeblocks.com/am/oauth2/alpha"
+                onPaste={(e) => {
+                  const pasted = e.clipboardData.getData('text').trim();
+                  if (pasted.toLowerCase().includes('/.well-known/openid-configuration')) {
+                    window.setTimeout(() => {
+                      void handleTestDiscovery(pasted);
+                    }, 0);
+                  }
+                }}
+                placeholder="https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration"
                 className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
@@ -359,23 +451,32 @@ export function SsoSettingsClient({
                 ) : (
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                <span>Test Discovery</span>
+                <span>Discover &amp; Auto-Populate</span>
               </button>
             </div>
-            <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-              Must be a public HTTPS URL hosting <code className="font-mono">.well-known/openid-configuration</code>.
+            <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              Paste your full <code className="font-mono">.well-known/openid-configuration</code> URL
+              (e.g.{' '}
+              <code className="font-mono">
+                https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration
+              </code>
+              ) or base issuer URL — JourneyTrace will discover endpoints and auto-populate fields below.
             </p>
           </div>
 
           {discovered ? (
             <div className="md:col-span-2 rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-[11px] dark:border-emerald-900/70 dark:bg-emerald-950/30">
-              <div className="font-semibold text-emerald-900 dark:text-emerald-200">
-                OIDC Discovery Succeeded
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold text-emerald-900 dark:text-emerald-200">
+                <span>OIDC Discovery Succeeded — Fields Auto-Populated</span>
+                <span className="font-mono text-[10px] font-normal">Issuer: {discovered.issuer}</span>
               </div>
               <dl className="mt-1.5 grid grid-cols-1 gap-1 font-mono text-[10px] text-emerald-800 dark:text-emerald-300">
                 <div>Authorization: {discovered.authorizationEndpoint}</div>
                 <div>Token: {discovered.tokenEndpoint}</div>
                 <div>JWKS: {discovered.jwksUri}</div>
+                {discovered.userinfoEndpoint ? (
+                  <div>UserInfo: {discovered.userinfoEndpoint}</div>
+                ) : null}
               </dl>
             </div>
           ) : null}

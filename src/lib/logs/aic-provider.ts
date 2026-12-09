@@ -26,6 +26,12 @@ import {
 
 export const MAX_LOG_PAGES = 5;
 export const DEFAULT_LOG_PAGE_SIZE = 1000;
+export const TREE_EVENT_QUERY_FILTER =
+  '(/payload/eventName eq "AM-NODE-LOGIN-COMPLETED" or /payload/eventName eq "AM-TREE-LOGIN-COMPLETED" or /payload/eventName eq "AM-TREE-LOGIN-STARTED")';
+
+function isNonJourneyTreeName(treeName: string | undefined): boolean {
+  return !treeName || treeName === 'Unknown';
+}
 
 export interface TailRunsParams {
   cookie?: string;
@@ -473,7 +479,7 @@ export class AicLogProvider implements LogProvider {
     const queryFilter = isUnfilteredRecent
       ? treeFilter
         ? buildTreeFilterClause(treeFilter)
-        : undefined
+        : TREE_EVENT_QUERY_FILTER
       : await this.buildPass1Filter(trimmedQuery, params.queryType);
     const orderedChunks = isUnfilteredRecent
       ? buildNewestFirstDiscoveryChunks(chunks)
@@ -483,6 +489,7 @@ export class AicLogProvider implements LogProvider {
     const effectiveLimit = params.limit && params.limit > 0 ? params.limit : isUnfilteredRecent ? 50 : undefined;
 
     const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
+    const excludeNonJourney = isUnfilteredRecent || Boolean(treeFilter);
     const allAuthEvents: RawAicLogEvent[] = [];
 
     for (const chunk of orderedChunks) {
@@ -499,6 +506,9 @@ export class AicLogProvider implements LogProvider {
         if (!allowHiddenInternal) {
           candidateRuns = candidateRuns.filter((run) => !isHiddenAicInternalTree(run.treeName));
         }
+        if (excludeNonJourney) {
+          candidateRuns = candidateRuns.filter((run) => !isNonJourneyTreeName(run.treeName));
+        }
         if (treeFilter) {
           candidateRuns = candidateRuns.filter((run) => run.treeName === treeFilter);
         }
@@ -511,6 +521,9 @@ export class AicLogProvider implements LogProvider {
     let runs = summarizeRunsFromAuthEvents(allAuthEvents);
     if (!allowHiddenInternal) {
       runs = runs.filter((run) => !isHiddenAicInternalTree(run.treeName));
+    }
+    if (excludeNonJourney) {
+      runs = runs.filter((run) => !isNonJourneyTreeName(run.treeName));
     }
 
     if (treeFilter) {
@@ -543,16 +556,20 @@ export class AicLogProvider implements LogProvider {
 
     const treeFilter = params.treeName?.trim();
     const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
+    const queryFilter = params.query?.trim().toLowerCase().replace(/\*+$/, '');
+    const excludeNonJourney = !queryFilter || Boolean(treeFilter);
 
     let runs = summarizeRunsFromAuthEvents(tailResponse.events);
     if (!allowHiddenInternal) {
       runs = runs.filter((run) => !isHiddenAicInternalTree(run.treeName));
     }
+    if (excludeNonJourney) {
+      runs = runs.filter((run) => !isNonJourneyTreeName(run.treeName));
+    }
     if (treeFilter) {
       runs = runs.filter((run) => run.treeName === treeFilter);
     }
 
-    const queryFilter = params.query?.trim().toLowerCase().replace(/\*+$/, '');
     if (queryFilter) {
       runs = runs.filter(
         (run) =>

@@ -281,31 +281,47 @@ describe('Admin OIDC / SSO settings routes (/api/settings/oidc & /test)', () => 
     );
     expect(httpRes.status).toBeGreaterThanOrEqual(400);
 
-    globalThis.fetch = vi.fn().mockResolvedValue(
-      new Response(
+    let fetchedUrl = '';
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      fetchedUrl = url;
+      return new Response(
         JSON.stringify({
-          issuer: 'https://idp.example.com/am/oauth2/alpha',
-          authorization_endpoint: 'https://idp.example.com/am/oauth2/alpha/authorize',
-          token_endpoint: 'https://idp.example.com/am/oauth2/alpha/access_token',
-          jwks_uri: 'https://idp.example.com/am/oauth2/alpha/connect/jwk_uri',
+          issuer: 'https://idp.example.com/am/oauth2/realms/root/realms/alpha',
+          authorization_endpoint:
+            'https://idp.example.com/am/oauth2/realms/root/realms/alpha/authorize',
+          token_endpoint:
+            'https://idp.example.com/am/oauth2/realms/root/realms/alpha/access_token',
+          jwks_uri:
+            'https://idp.example.com/am/oauth2/realms/root/realms/alpha/connect/jwk_uri',
+          scopes_supported: ['openid', 'profile', 'email', 'groups'],
+          claims_supported: ['sub', 'email', 'groups'],
         }),
         { status: 200 },
-      ),
-    ) as typeof fetch;
+      );
+    }) as typeof fetch;
 
     const okRes = await oidcTestPost(
       new Request('http://localhost:3000/api/settings/oidc/test', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ issuerUrl: 'https://idp.example.com/am/oauth2/alpha' }),
+        body: JSON.stringify({
+          issuerUrl:
+            'https://idp.example.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration',
+        }),
       }),
+    );
+    expect(fetchedUrl).toBe(
+      'https://idp.example.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration',
     );
     expect(okRes.status).toBe(200);
     expect(await okRes.json()).toMatchObject({
       ok: true,
       metadata: {
-        issuer: 'https://idp.example.com/am/oauth2/alpha',
-        authorizationEndpoint: 'https://idp.example.com/am/oauth2/alpha/authorize',
+        issuer: 'https://idp.example.com/am/oauth2/realms/root/realms/alpha',
+        authorizationEndpoint:
+          'https://idp.example.com/am/oauth2/realms/root/realms/alpha/authorize',
+        scopesSupported: ['openid', 'profile', 'email', 'groups'],
+        claimsSupported: ['sub', 'email', 'groups'],
       },
     });
   });

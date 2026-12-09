@@ -68,6 +68,35 @@ export interface OidcDiscoveryMetadata {
   token_endpoint: string;
   jwks_uri: string;
   userinfo_endpoint?: string;
+  scopes_supported?: string[];
+  claims_supported?: string[];
+}
+
+const WELL_KNOWN_SUFFIX = '/.well-known/openid-configuration';
+
+/**
+ * Accepts either a base OIDC issuer URL or a full `/.well-known/openid-configuration`
+ * discovery URL and returns both canonical forms without doubling the suffix.
+ */
+export function normalizeOidcIssuerInput(raw: string): {
+  issuerUrl: string;
+  discoveryUrl: string;
+} {
+  const clean = raw.trim().replace(/\/+$/, '');
+  if (!clean) {
+    return { issuerUrl: '', discoveryUrl: '' };
+  }
+  if (clean.toLowerCase().endsWith(WELL_KNOWN_SUFFIX)) {
+    const stripped = clean.slice(0, clean.length - WELL_KNOWN_SUFFIX.length).replace(/\/+$/, '');
+    return {
+      issuerUrl: stripped,
+      discoveryUrl: `${stripped}${WELL_KNOWN_SUFFIX}`,
+    };
+  }
+  return {
+    issuerUrl: clean,
+    discoveryUrl: `${clean}${WELL_KNOWN_SUFFIX}`,
+  };
 }
 
 export interface OidcTransactionPayload {
@@ -89,7 +118,7 @@ function parseGroupList(raw: string | undefined): string[] {
 }
 
 export function getOidcConfig(): OidcConfig {
-  const issuerUrl = process.env.OIDC_ISSUER_URL?.trim().replace(/\/+$/, '') ?? '';
+  const { issuerUrl } = normalizeOidcIssuerInput(process.env.OIDC_ISSUER_URL ?? '');
   const clientId = process.env.OIDC_CLIENT_ID?.trim() ?? '';
   const clientSecret = process.env.OIDC_CLIENT_SECRET?.trim() ?? '';
   const scopes = process.env.OIDC_SCOPES?.trim() || 'openid profile email groups';
@@ -291,10 +320,14 @@ export function buildOidcAuthorizationUrl(params: {
 }
 
 export async function discoverOidcMetadata(
-  issuerUrl: string,
+  issuerOrDiscoveryUrl: string,
   forceRefresh = false,
 ): Promise<OidcDiscoveryMetadata> {
-  const normalizedIssuer = issuerUrl.trim().replace(/\/+$/, '');
+  const { issuerUrl: normalizedIssuer, discoveryUrl } =
+    normalizeOidcIssuerInput(issuerOrDiscoveryUrl);
+  if (!normalizedIssuer || !discoveryUrl) {
+    throw new Error('OIDC issuer or discovery URL is required');
+  }
   if (!forceRefresh) {
     const cached = discoveryCache.get(normalizedIssuer);
     if (cached && cached.expiresAtMs > Date.now()) {
@@ -302,7 +335,6 @@ export async function discoverOidcMetadata(
     }
   }
 
-  const discoveryUrl = `${normalizedIssuer}/.well-known/openid-configuration`;
   await validateOutboundHttpsUrl(discoveryUrl);
 
   const res = await fetch(discoveryUrl, {
@@ -330,12 +362,21 @@ export async function discoverOidcMetadata(
     validateOutboundHttpsUrl(meta.jwks_uri),
   ]);
 
+  const scopesSupported = Array.isArray(meta.scopes_supported)
+    ? meta.scopes_supported.filter((s): s is string => typeof s === 'string')
+    : undefined;
+  const claimsSupported = Array.isArray(meta.claims_supported)
+    ? meta.claims_supported.filter((c): c is string => typeof c === 'string')
+    : undefined;
+
   const validated: OidcDiscoveryMetadata = {
     issuer: meta.issuer,
     authorization_endpoint: meta.authorization_endpoint,
     token_endpoint: meta.token_endpoint,
     jwks_uri: meta.jwks_uri,
     ...(meta.userinfo_endpoint ? { userinfo_endpoint: meta.userinfo_endpoint } : {}),
+    ...(scopesSupported && scopesSupported.length > 0 ? { scopes_supported: scopesSupported } : {}),
+    ...(claimsSupported && claimsSupported.length > 0 ? { claims_supported: claimsSupported } : {}),
   };
   discoveryCache.set(normalizedIssuer, {
     meta: validated,
@@ -647,7 +688,7 @@ export async function saveOidcSettings(
   db?: Database,
 ): Promise<SafeOidcSettingsView> {
   const database = db ?? getDb();
-  const issuerUrl = input.issuerUrl.trim().replace(/\/+$/, '');
+  const { issuerUrl, discoveryUrl } = normalizeOidcIssuerInput(input.issuerUrl);
   const clientId = input.clientId.trim();
   const scopes = input.scopes?.trim() || 'openid profile email groups';
   const groupsClaim = input.groupsClaim?.trim() || 'groups';
@@ -656,9 +697,9 @@ export async function saveOidcSettings(
   const defaultRole = normalizeDefaultRole(input.defaultRole);
   const providerLabel = input.providerLabel?.trim() || 'Single Sign-On (OIDC)';
 
-  if (issuerUrl) {
+  if (discoveryUrl) {
     try {
-      await validateOutboundHttpsUrl(`${issuerUrl}/.well-known/openid-configuration`);
+      await validateOutboundHttpsUrl(discoveryUrl);
     } catch (err) {
       if (err instanceof HttpRequestError) {
         throw err;

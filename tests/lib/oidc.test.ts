@@ -3,6 +3,7 @@ import {
   buildOidcAuthorizationUrl,
   extractGroupsFromClaims,
   generatePkcePair,
+  normalizeOidcIssuerInput,
   resolveOidcUserRole,
   signOidcTransaction,
   verifyOidcTransaction,
@@ -74,5 +75,22 @@ describe('OIDC SSO helpers', () => {
     expect(
       resolveOidcUserRole(['unrelated-group'], { ...cfg, defaultRole: 'tier2_support' }),
     ).toBe('tier2_support');
+  });
+
+  it('normalizes both base issuer URLs and full .well-known/openid-configuration URLs without doubling the suffix', () => {
+    const wellKnown =
+      'https://openam-visa.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration/';
+    expect(normalizeOidcIssuerInput(wellKnown)).toEqual({
+      issuerUrl: 'https://openam-visa.forgeblocks.com/am/oauth2/realms/root/realms/alpha',
+      discoveryUrl:
+        'https://openam-visa.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration',
+    });
+
+    const baseOnly = 'https://openam-visa.forgeblocks.com/am/oauth2/alpha/';
+    expect(normalizeOidcIssuerInput(baseOnly)).toEqual({
+      issuerUrl: 'https://openam-visa.forgeblocks.com/am/oauth2/alpha',
+      discoveryUrl:
+        'https://openam-visa.forgeblocks.com/am/oauth2/alpha/.well-known/openid-configuration',
+    });
   });
 });
