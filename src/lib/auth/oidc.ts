@@ -172,31 +172,65 @@ export function getPublicOidcConfig(): PublicOidcConfig {
   };
 }
 
+const SAFE_HOST_HEADER_RE = /^[a-z0-9.-]+(?::\d{1,5})?$/i;
+
+export function isTrustProxyHeadersEnabled(): boolean {
+  const flag = process.env.TRUST_PROXY_HEADERS?.trim().toLowerCase();
+  return flag === 'true' || flag === '1' || flag === 'yes';
+}
+
+function parseSafeHeaderHost(raw: string | null | undefined): string | null {
+  const clean = raw?.split(',')[0]?.trim();
+  if (!clean || clean.length > 255 || !SAFE_HOST_HEADER_RE.test(clean)) {
+    return null;
+  }
+  const colonIdx = clean.lastIndexOf(':');
+  if (colonIdx !== -1) {
+    const port = Number.parseInt(clean.slice(colonIdx + 1), 10);
+    if (!Number.isFinite(port) || port < 1 || port > 65535) {
+      return null;
+    }
+  }
+  return clean;
+}
+
 export function resolveAppOrigin(request: Request): string {
   const configured = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '');
   if (configured) {
-    return configured;
+    try {
+      const parsed = new URL(configured);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        return parsed.origin;
+      }
+    } catch {
+      // Fall through to header inspection if APP_BASE_URL is malformed
+    }
   }
-  const forwardedProto = request.headers
-    .get('x-forwarded-proto')
-    ?.split(',')[0]
-    ?.trim()
-    .toLowerCase();
-  const forwardedHost = request.headers
-    .get('x-forwarded-host')
-    ?.split(',')[0]
-    ?.trim();
-  if (forwardedHost) {
-    const proto = forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : 'https';
-    return `${proto}://${forwardedHost}`;
+
+  const reqProtocol = new URL(request.url).protocol.replace(':', '') || 'http';
+  if (isTrustProxyHeadersEnabled()) {
+    const forwardedProto = request.headers
+      .get('x-forwarded-proto')
+      ?.split(',')[0]
+      ?.trim()
+      .toLowerCase();
+    const forwardedHost = parseSafeHeaderHost(request.headers.get('x-forwarded-host'));
+    if (forwardedHost) {
+      const proto =
+        forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : 'https';
+      return `${proto}://${forwardedHost}`;
+    }
+    const host = parseSafeHeaderHost(request.headers.get('host'));
+    if (host) {
+      const proto =
+        forwardedProto === 'https' || forwardedProto === 'http' ? forwardedProto : reqProtocol;
+      return `${proto}://${host}`;
+    }
   }
-  const host = request.headers.get('host')?.trim();
+
+  const host = parseSafeHeaderHost(request.headers.get('host'));
   if (host) {
-    const proto =
-      forwardedProto === 'https' || forwardedProto === 'http'
-        ? forwardedProto
-        : new URL(request.url).protocol.replace(':', '') || 'http';
-    return `${proto}://${host}`;
+    return `${reqProtocol}://${host}`;
   }
   return new URL(request.url).origin;
 }
@@ -323,6 +357,7 @@ export async function discoverOidcMetadata(
   const res = await fetch(discoveryUrl, {
     method: 'GET',
     headers: { accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(10_000),
   });
   if (!res.ok) {
@@ -343,6 +378,7 @@ export async function discoverOidcMetadata(
     validateOutboundHttpsUrl(meta.authorization_endpoint),
     validateOutboundHttpsUrl(meta.token_endpoint),
     validateOutboundHttpsUrl(meta.jwks_uri),
+    ...(meta.userinfo_endpoint ? [validateOutboundHttpsUrl(meta.userinfo_endpoint)] : []),
   ]);
 
   const scopesSupported = Array.isArray(meta.scopes_supported)
@@ -419,6 +455,7 @@ export async function exchangeAndInspectOidcCallback(params: {
         accept: 'application/json',
       },
       body: body.toString(),
+      redirect: 'error',
       signal: AbortSignal.timeout(10_000),
     });
     rawTokenText = await tokenRes.text().catch(() => '');
@@ -581,6 +618,7 @@ export async function exchangeAndInspectOidcCallback(params: {
     (typeof rawClaims.name === 'string' && rawClaims.name.trim()) ||
     (typeof rawClaims.preferred_username === 'string' && rawClaims.preferred_username.trim()) ||
     '';
+  let emailVerified: unknown = rawClaims.email_verified;
   const idTokenGroups = extractGroupsFromClaims(rawClaims, params.config.groupsClaim);
 
   let userInfoClaims: Record<string, unknown> | null = null;
@@ -619,6 +657,7 @@ export async function exchangeAndInspectOidcCallback(params: {
           authorization: `Bearer ${tokenJson.access_token}`,
           accept: 'application/json',
         },
+        redirect: 'error',
         signal: AbortSignal.timeout(8_000),
       });
       if (userInfoRes.ok) {
@@ -627,6 +666,9 @@ export async function exchangeAndInspectOidcCallback(params: {
           userInfoClaims = sanitizeClaimsForInspector(ui);
           if (!email && typeof ui.email === 'string' && ui.email.trim()) {
             email = ui.email.trim().toLowerCase();
+          }
+          if (emailVerified === undefined && ui.email_verified !== undefined) {
+            emailVerified = ui.email_verified;
           }
           if (!name && typeof ui.name === 'string' && ui.name.trim()) {
             name = ui.name.trim();
@@ -689,6 +731,33 @@ export async function exchangeAndInspectOidcCallback(params: {
     steps.push({
       stage: 'role_mapping',
       label: 'Email & Role Mapping',
+      status: 'fail',
+      detail: diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes,
+      identity: null,
+      idTokenHeader,
+      idTokenClaims,
+      userInfoClaims,
+      roleMapping,
+      groups: roleMapping.effectiveGroups,
+      diagnosis,
+    };
+  }
+
+  if (emailVerified === false) {
+    const diagnosis = diagnoseOidcError({
+      stage: 'id_token_verify',
+      error: 'OIDC account email address is not verified (email_verified=false).',
+      scopes: params.config.scopes,
+      groupsClaim: params.config.groupsClaim,
+    });
+    steps.push({
+      stage: 'role_mapping',
+      label: 'Email Verification & Role Mapping',
       status: 'fail',
       detail: diagnosis.rawError,
     });

@@ -4,6 +4,7 @@ import { hashPassword } from '@/lib/auth/password';
 import { SESSION_COOKIE_NAME, createSession } from '@/lib/auth/session';
 import { createInvite, hashInviteToken } from '@/lib/auth/invites';
 import { users } from '@/db/schema';
+import { resetRateLimitStore } from '@/lib/security/rate-limit';
 
 const mockCookieStore = {
   get: vi.fn<(name: string) => { value: string } | undefined>(),
@@ -48,6 +49,7 @@ describe('auth API routes', () => {
     fakeDbBundle = createFakeAuthDb();
     mockCookieStore.get.mockReset();
     mockCookieStore.get.mockReturnValue(undefined);
+    resetRateLimitStore();
   });
 
   describe('POST /api/auth/bootstrap (Review Focus #5)', () => {

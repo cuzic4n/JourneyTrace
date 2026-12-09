@@ -56,7 +56,10 @@ const aiDebugRequestSchema = z.object({
   provider: z.enum(['google', 'openai', 'anthropic']).optional(),
   model: z.string().trim().min(1).max(120).optional(),
   debugSources: debugLogSourcesSchema.optional(),
-  messages: z.array(z.unknown()).min(1, 'At least one chat message is required'),
+  messages: z
+    .array(z.unknown())
+    .min(1, 'At least one chat message is required')
+    .max(60, 'Too many chat messages in request'),
 });
 
 function buildEmptyJourneyFallback(treeName: string, realm: string): JourneyBundle {
