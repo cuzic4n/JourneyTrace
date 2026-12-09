@@ -8,7 +8,7 @@ import { getCurrentSessionUser } from '@/lib/auth/session';
 export const dynamic = 'force-dynamic';
 
 interface LoginPageProps {
-  searchParams?: Promise<{ sso_error?: string }>;
+  searchParams?: Promise<{ sso_error?: string; sso_hint?: string }>;
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
@@ -16,7 +16,7 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     getEffectivePublicOidcConfig(),
     hasAnyUsers(),
     getCurrentSessionUser(),
-    searchParams ?? Promise.resolve<{ sso_error?: string }>({}),
+    searchParams ?? Promise.resolve<{ sso_error?: string; sso_hint?: string }>({}),
   ]);
 
   if (!usersExist && !oidc.enabled) {
@@ -33,7 +33,11 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
       subtitle="Sign in with your team credentials to inspect authentication journeys and traces."
       footer="Self-signup is disabled. Request an invite link from an IAM Engineer for access."
     >
-      <LoginForm oidc={oidc} initialSsoError={resolvedParams.sso_error ?? null} />
+      <LoginForm
+        oidc={oidc}
+        initialSsoError={resolvedParams.sso_error ?? null}
+        initialSsoHint={resolvedParams.sso_hint ?? null}
+      />
     </AuthShell>
   );
 }

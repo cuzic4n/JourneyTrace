@@ -4,11 +4,16 @@ import { SettingsAccessRestricted, SettingsShell } from '@/components/settings/S
 import { SsoSettingsClient } from '@/components/settings/SsoSettingsClient';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { getSafeOidcSettingsView } from '@/lib/auth/oidc';
+import { getLastOidcLoginError, getOidcTestReport } from '@/lib/auth/oidc-diagnostics';
 import { getCurrentSessionUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-export default async function SsoSettingsPage() {
+interface SsoSettingsPageProps {
+  searchParams?: Promise<{ oidc_test?: string }>;
+}
+
+export default async function SsoSettingsPage({ searchParams }: SsoSettingsPageProps) {
   const usersExist = await hasAnyUsers();
   if (!usersExist) {
     redirect('/setup');
@@ -23,7 +28,15 @@ export default async function SsoSettingsPage() {
     return <SettingsAccessRestricted user={user} />;
   }
 
-  const [settings, hdrs] = await Promise.all([getSafeOidcSettingsView(), headers()]);
+  const [settings, hdrs, resolvedParams] = await Promise.all([
+    getSafeOidcSettingsView(),
+    headers(),
+    searchParams ?? Promise.resolve<{ oidc_test?: string }>({}),
+  ]);
+  const initialTestReport = resolvedParams.oidc_test
+    ? getOidcTestReport(resolvedParams.oidc_test, user.id)
+    : null;
+  const initialLastLoginError = getLastOidcLoginError();
 
   const configuredAppBaseUrl = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '') || null;
   const fwdProto = hdrs.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
@@ -50,6 +63,8 @@ export default async function SsoSettingsPage() {
         initialSettings={settings}
         callbackUrl={callbackUrl}
         configuredAppBaseUrl={configuredAppBaseUrl}
+        initialTestReport={initialTestReport}
+        initialLastLoginError={initialLastLoginError}
       />
     </SettingsShell>
   );

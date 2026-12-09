@@ -1,12 +1,25 @@
 import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { createRemoteJWKSet, jwtVerify } from 'jose';
+import { createRemoteJWKSet, decodeProtectedHeader, jwtVerify } from 'jose';
 import { getDb, type Database } from '@/db';
 import { oidcSettings, users, type UserRole } from '@/db/schema';
 import { HttpRequestError } from '@/lib/auth/rbac';
 import { decryptSecret, encryptSecret } from '@/lib/crypto/secrets';
 import { validateOutboundHttpsUrl } from '@/lib/security/ssrf';
+import {
+  analyzeOidcRoleMapping,
+  diagnoseOidcError,
+  extractGroupsFromClaims,
+  OidcFlowError,
+  resolveOidcUserRole,
+  sanitizeClaimsForInspector,
+  type OidcDiagnosticStep,
+  type OidcErrorDiagnosis,
+  type OidcRoleMappingAnalysis,
+} from './oidc-diagnostics';
 import { hashPassword } from './password';
+
+export { extractGroupsFromClaims, resolveOidcUserRole };
 
 export const OIDC_TX_COOKIE_NAME = 'journeytrace_oidc_tx';
 export const OIDC_TX_TTL_SECONDS = 300;
@@ -70,6 +83,7 @@ export interface OidcDiscoveryMetadata {
   userinfo_endpoint?: string;
   scopes_supported?: string[];
   claims_supported?: string[];
+  token_endpoint_auth_methods_supported?: string[];
 }
 
 const WELL_KNOWN_SUFFIX = '/.well-known/openid-configuration';
@@ -105,6 +119,8 @@ export interface OidcTransactionPayload {
   codeVerifier: string;
   redirectUri: string;
   expiresAtMs: number;
+  mode?: 'login' | 'test';
+  actorId?: string;
 }
 
 const discoveryCache = new Map<string, { meta: OidcDiscoveryMetadata; expiresAtMs: number }>();
@@ -253,49 +269,16 @@ export function verifyOidcTransaction(
     ) {
       return null;
     }
+    if (parsed.mode !== undefined && parsed.mode !== 'login' && parsed.mode !== 'test') {
+      return null;
+    }
+    if (parsed.mode === 'test' && (typeof parsed.actorId !== 'string' || !parsed.actorId)) {
+      return null;
+    }
     return parsed;
   } catch {
     return null;
   }
-}
-
-export function extractGroupsFromClaims(
-  claims: Record<string, unknown>,
-  groupsClaim: string,
-): string[] {
-  const raw = claims[groupsClaim];
-  if (Array.isArray(raw)) {
-    return raw
-      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
-      .map((item) => item.trim());
-  }
-  if (typeof raw === 'string' && raw.trim().length > 0) {
-    return raw
-      .split(',')
-      .map((item) => item.trim())
-      .filter(Boolean);
-  }
-  return [];
-}
-
-export function resolveOidcUserRole(
-  groups: string[],
-  config: Pick<OidcConfig, 'engineerGroups' | 'supportGroups' | 'defaultRole'>,
-): UserRole | null {
-  const normalizedUserGroups = new Set(groups.map((g) => g.trim().toLowerCase()).filter(Boolean));
-  const matches = (targetGroups: string[]) =>
-    targetGroups.some((g) => normalizedUserGroups.has(g.trim().toLowerCase()));
-
-  if (config.engineerGroups.length > 0 && matches(config.engineerGroups)) {
-    return 'iam_engineer';
-  }
-  if (config.supportGroups.length > 0 && matches(config.supportGroups)) {
-    return 'tier2_support';
-  }
-  if (config.defaultRole === 'deny') {
-    return null;
-  }
-  return config.defaultRole;
 }
 
 export function buildOidcAuthorizationUrl(params: {
@@ -368,6 +351,11 @@ export async function discoverOidcMetadata(
   const claimsSupported = Array.isArray(meta.claims_supported)
     ? meta.claims_supported.filter((c): c is string => typeof c === 'string')
     : undefined;
+  const tokenEndpointAuthMethodsSupported = Array.isArray(
+    meta.token_endpoint_auth_methods_supported,
+  )
+    ? meta.token_endpoint_auth_methods_supported.filter((m): m is string => typeof m === 'string')
+    : undefined;
 
   const validated: OidcDiscoveryMetadata = {
     issuer: meta.issuer,
@@ -377,6 +365,9 @@ export async function discoverOidcMetadata(
     ...(meta.userinfo_endpoint ? { userinfo_endpoint: meta.userinfo_endpoint } : {}),
     ...(scopesSupported && scopesSupported.length > 0 ? { scopes_supported: scopesSupported } : {}),
     ...(claimsSupported && claimsSupported.length > 0 ? { claims_supported: claimsSupported } : {}),
+    ...(tokenEndpointAuthMethodsSupported && tokenEndpointAuthMethodsSupported.length > 0
+      ? { token_endpoint_auth_methods_supported: tokenEndpointAuthMethodsSupported }
+      : {}),
   };
   discoveryCache.set(normalizedIssuer, {
     meta: validated,
@@ -385,14 +376,29 @@ export async function discoverOidcMetadata(
   return validated;
 }
 
-export async function exchangeAndVerifyOidcCallback(params: {
+export interface OidcInspectResult {
+  ok: boolean;
+  steps: OidcDiagnosticStep[];
+  grantedScopes: string | null;
+  identity: { email: string; name: string; sub: string | null } | null;
+  idTokenHeader: { alg?: string; kid?: string; typ?: string } | null;
+  idTokenClaims: Record<string, unknown> | null;
+  userInfoClaims: Record<string, unknown> | null;
+  roleMapping: OidcRoleMappingAnalysis | null;
+  groups: string[];
+  diagnosis: OidcErrorDiagnosis | null;
+}
+
+export async function exchangeAndInspectOidcCallback(params: {
   config: OidcConfig;
   metadata: OidcDiscoveryMetadata;
   code: string;
   redirectUri: string;
   codeVerifier: string;
   expectedNonce: string;
-}): Promise<{ email: string; name: string; groups: string[] }> {
+  alwaysFetchUserInfo?: boolean;
+}): Promise<OidcInspectResult> {
+  const steps: OidcDiagnosticStep[] = [];
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code: params.code,
@@ -402,52 +408,209 @@ export async function exchangeAndVerifyOidcCallback(params: {
     code_verifier: params.codeVerifier,
   });
 
-  const tokenRes = await fetch(params.metadata.token_endpoint, {
-    method: 'POST',
-    headers: {
-      'content-type': 'application/x-www-form-urlencoded',
-      accept: 'application/json',
-    },
-    body: body.toString(),
-    signal: AbortSignal.timeout(10_000),
-  });
+  const tokenStart = Date.now();
+  let tokenRes: Response;
+  let rawTokenText = '';
+  try {
+    tokenRes = await fetch(params.metadata.token_endpoint, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/x-www-form-urlencoded',
+        accept: 'application/json',
+      },
+      body: body.toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    rawTokenText = await tokenRes.text().catch(() => '');
+  } catch (err) {
+    const diagnosis = diagnoseOidcError({
+      stage: 'token_exchange',
+      error: err instanceof Error ? err.message : 'Token endpoint request failed',
+      redirectUri: params.redirectUri,
+      scopes: params.config.scopes,
+      groupsClaim: params.config.groupsClaim,
+      tokenEndpointAuthMethodsSupported: params.metadata.token_endpoint_auth_methods_supported,
+    });
+    steps.push({
+      stage: 'token_exchange',
+      label: 'Token Exchange (client_secret_post)',
+      status: 'fail',
+      durationMs: Date.now() - tokenStart,
+      detail: diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes: null,
+      identity: null,
+      idTokenHeader: null,
+      idTokenClaims: null,
+      userInfoClaims: null,
+      roleMapping: null,
+      groups: [],
+      diagnosis,
+    };
+  }
 
-  const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+  let tokenJson: {
     id_token?: string;
     access_token?: string;
+    scope?: string;
     error?: string;
     error_description?: string;
-  };
-  if (!tokenRes.ok || !tokenJson.id_token) {
-    throw new Error(
-      tokenJson.error_description ??
-        tokenJson.error ??
-        `OIDC token exchange failed (HTTP ${tokenRes.status})`,
-    );
+  } = {};
+  try {
+    tokenJson = JSON.parse(rawTokenText || '{}') as typeof tokenJson;
+  } catch {
+    tokenJson = {};
   }
 
-  const jwks = createRemoteJWKSet(new URL(params.metadata.jwks_uri));
-  const { payload } = await jwtVerify(tokenJson.id_token, jwks, {
-    issuer: params.metadata.issuer,
-    audience: params.config.clientId,
+  const rawBodySnippet = rawTokenText.replace(/\s+/g, ' ').trim().slice(0, 240);
+  if (!tokenRes.ok || !tokenJson.id_token) {
+    const diagnosis = diagnoseOidcError({
+      stage: 'token_exchange',
+      error:
+        tokenJson.error ||
+        (tokenRes.ok ? 'missing_id_token' : `OIDC token exchange failed (HTTP ${tokenRes.status})`),
+      errorDescription:
+        tokenJson.error_description ||
+        (!tokenJson.error && rawBodySnippet ? rawBodySnippet : undefined),
+      httpStatus: tokenRes.status,
+      redirectUri: params.redirectUri,
+      scopes: params.config.scopes,
+      groupsClaim: params.config.groupsClaim,
+      tokenEndpointAuthMethodsSupported: params.metadata.token_endpoint_auth_methods_supported,
+    });
+    steps.push({
+      stage: 'token_exchange',
+      label: 'Token Exchange (client_secret_post)',
+      status: 'fail',
+      durationMs: Date.now() - tokenStart,
+      httpStatus: tokenRes.status,
+      detail: diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes: typeof tokenJson.scope === 'string' ? tokenJson.scope.trim() : null,
+      identity: null,
+      idTokenHeader: null,
+      idTokenClaims: null,
+      userInfoClaims: null,
+      roleMapping: null,
+      groups: [],
+      diagnosis,
+    };
+  }
+
+  const grantedScopes =
+    typeof tokenJson.scope === 'string' && tokenJson.scope.trim() ? tokenJson.scope.trim() : null;
+  steps.push({
+    stage: 'token_exchange',
+    label: 'Token Exchange (client_secret_post)',
+    status: 'pass',
+    durationMs: Date.now() - tokenStart,
+    httpStatus: tokenRes.status,
+    detail: grantedScopes
+      ? `Exchanged authorization code using client_secret_post (granted scopes: ${grantedScopes}).`
+      : 'Exchanged authorization code for ID token using client_secret_post.',
   });
 
-  if (payload.nonce !== params.expectedNonce) {
-    throw new Error('OIDC ID token nonce mismatch');
+  const verifyStart = Date.now();
+  let idTokenHeader: { alg?: string; kid?: string; typ?: string } | null = null;
+  let idTokenClaims: Record<string, unknown> | null = null;
+  let rawClaims: Record<string, unknown>;
+  try {
+    const jwks = createRemoteJWKSet(new URL(params.metadata.jwks_uri));
+    const { payload } = await jwtVerify(tokenJson.id_token, jwks, {
+      issuer: params.metadata.issuer,
+      audience: params.config.clientId,
+    });
+    if (payload.nonce !== params.expectedNonce) {
+      throw new Error('OIDC ID token nonce mismatch');
+    }
+    const header = decodeProtectedHeader(tokenJson.id_token);
+    idTokenHeader = {
+      ...(typeof header.alg === 'string' ? { alg: header.alg } : {}),
+      ...(typeof header.kid === 'string' ? { kid: header.kid } : {}),
+      ...(typeof header.typ === 'string' ? { typ: header.typ } : {}),
+    };
+    rawClaims = payload as Record<string, unknown>;
+    idTokenClaims = sanitizeClaimsForInspector(rawClaims);
+    steps.push({
+      stage: 'id_token_verify',
+      label: 'ID Token Verification (JWKS & Nonce)',
+      status: 'pass',
+      durationMs: Date.now() - verifyStart,
+      detail: `Verified ${idTokenHeader.alg || 'JWT'} signature against JWKS${idTokenHeader.kid ? ` (kid: ${idTokenHeader.kid})` : ''}, issuer, audience, and nonce.`,
+    });
+  } catch (err) {
+    const diagnosis = diagnoseOidcError({
+      stage: 'id_token_verify',
+      error: err instanceof Error ? err.message : 'ID token verification failed',
+      redirectUri: params.redirectUri,
+      scopes: params.config.scopes,
+      groupsClaim: params.config.groupsClaim,
+    });
+    steps.push({
+      stage: 'id_token_verify',
+      label: 'ID Token Verification (JWKS & Nonce)',
+      status: 'fail',
+      durationMs: Date.now() - verifyStart,
+      detail: diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes,
+      identity: null,
+      idTokenHeader,
+      idTokenClaims,
+      userInfoClaims: null,
+      roleMapping: null,
+      groups: [],
+      diagnosis,
+    };
   }
 
-  const claims = payload as Record<string, unknown>;
   let email =
-    typeof claims.email === 'string' && claims.email.trim()
-      ? claims.email.trim().toLowerCase()
+    typeof rawClaims.email === 'string' && rawClaims.email.trim()
+      ? rawClaims.email.trim().toLowerCase()
       : '';
   let name =
-    (typeof claims.name === 'string' && claims.name.trim()) ||
-    (typeof claims.preferred_username === 'string' && claims.preferred_username.trim()) ||
+    (typeof rawClaims.name === 'string' && rawClaims.name.trim()) ||
+    (typeof rawClaims.preferred_username === 'string' && rawClaims.preferred_username.trim()) ||
     '';
-  let groups = extractGroupsFromClaims(claims, params.config.groupsClaim);
+  const idTokenGroups = extractGroupsFromClaims(rawClaims, params.config.groupsClaim);
 
-  if ((!email || groups.length === 0) && tokenJson.access_token && params.metadata.userinfo_endpoint) {
+  let userInfoClaims: Record<string, unknown> | null = null;
+  const shouldFetchUserInfo =
+    Boolean(tokenJson.access_token && params.metadata.userinfo_endpoint) &&
+    (params.alwaysFetchUserInfo === true || !email || idTokenGroups.length === 0);
+
+  if (!params.metadata.userinfo_endpoint) {
+    steps.push({
+      stage: 'userinfo',
+      label: 'UserInfo Endpoint',
+      status: 'skipped',
+      detail: 'Skipped (no userinfo_endpoint advertised in OIDC discovery metadata).',
+    });
+  } else if (!tokenJson.access_token) {
+    steps.push({
+      stage: 'userinfo',
+      label: 'UserInfo Endpoint',
+      status: 'skipped',
+      detail: 'Skipped (token response did not include an access_token).',
+    });
+  } else if (!shouldFetchUserInfo) {
+    steps.push({
+      stage: 'userinfo',
+      label: 'UserInfo Endpoint',
+      status: 'skipped',
+      detail: 'Skipped (email and groups claims were already present in the ID token).',
+    });
+  } else {
+    const uiStart = Date.now();
     try {
       await validateOutboundHttpsUrl(params.metadata.userinfo_endpoint);
       const userInfoRes = await fetch(params.metadata.userinfo_endpoint, {
@@ -459,30 +622,179 @@ export async function exchangeAndVerifyOidcCallback(params: {
         signal: AbortSignal.timeout(8_000),
       });
       if (userInfoRes.ok) {
-        const ui = (await userInfoRes.json()) as Record<string, unknown>;
-        if (!email && typeof ui.email === 'string' && ui.email.trim()) {
-          email = ui.email.trim().toLowerCase();
+        const ui = (await userInfoRes.json().catch(() => null)) as Record<string, unknown> | null;
+        if (ui && typeof ui === 'object') {
+          userInfoClaims = sanitizeClaimsForInspector(ui);
+          if (!email && typeof ui.email === 'string' && ui.email.trim()) {
+            email = ui.email.trim().toLowerCase();
+          }
+          if (!name && typeof ui.name === 'string' && ui.name.trim()) {
+            name = ui.name.trim();
+          }
+          steps.push({
+            stage: 'userinfo',
+            label: 'UserInfo Endpoint',
+            status: 'pass',
+            durationMs: Date.now() - uiStart,
+            httpStatus: userInfoRes.status,
+            detail: `Fetched ${Object.keys(userInfoClaims ?? {}).length} claim(s) from UserInfo.`,
+          });
+        } else {
+          steps.push({
+            stage: 'userinfo',
+            label: 'UserInfo Endpoint',
+            status: 'warn',
+            durationMs: Date.now() - uiStart,
+            httpStatus: userInfoRes.status,
+            detail: 'UserInfo returned an empty or non-JSON body.',
+          });
         }
-        if (!name && typeof ui.name === 'string' && ui.name.trim()) {
-          name = ui.name.trim();
-        }
-        if (groups.length === 0) {
-          groups = extractGroupsFromClaims(ui, params.config.groupsClaim);
-        }
+      } else {
+        steps.push({
+          stage: 'userinfo',
+          label: 'UserInfo Endpoint',
+          status: 'warn',
+          durationMs: Date.now() - uiStart,
+          httpStatus: userInfoRes.status,
+          detail: `UserInfo responded with HTTP ${userInfoRes.status} (continuing with ID token claims).`,
+        });
       }
-    } catch {
-      // Best-effort userinfo enrichment only
+    } catch (err) {
+      steps.push({
+        stage: 'userinfo',
+        label: 'UserInfo Endpoint',
+        status: 'warn',
+        durationMs: Date.now() - uiStart,
+        detail:
+          err instanceof Error
+            ? `UserInfo lookup failed: ${err.message}`
+            : 'UserInfo lookup failed (continuing with ID token claims).',
+      });
     }
   }
 
+  const roleMapping = analyzeOidcRoleMapping({
+    idTokenClaims: rawClaims,
+    userInfoClaims,
+    config: params.config,
+  });
+
   if (!email) {
-    throw new Error('OIDC ID token did not include an email claim');
+    const diagnosis = diagnoseOidcError({
+      stage: 'id_token_verify',
+      error: 'OIDC ID token did not include an email claim',
+      scopes: params.config.scopes,
+      groupsClaim: params.config.groupsClaim,
+    });
+    steps.push({
+      stage: 'role_mapping',
+      label: 'Email & Role Mapping',
+      status: 'fail',
+      detail: diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes,
+      identity: null,
+      idTokenHeader,
+      idTokenClaims,
+      userInfoClaims,
+      roleMapping,
+      groups: roleMapping.effectiveGroups,
+      diagnosis,
+    };
+  }
+
+  const identity = {
+    email,
+    name: name || email.split('@')[0] || 'SSO User',
+    sub: typeof rawClaims.sub === 'string' ? rawClaims.sub : null,
+  };
+
+  if (roleMapping.matchedRule === 'denied') {
+    const diagnosis = diagnoseOidcError({
+      stage: 'role_mapping',
+      error: 'Your SSO account is not a member of an authorized JourneyTrace role group.',
+      groupsClaim: params.config.groupsClaim,
+    });
+    steps.push({
+      stage: 'role_mapping',
+      label: 'Group & Role Mapping',
+      status: 'fail',
+      detail: roleMapping.warning || diagnosis.rawError,
+    });
+    return {
+      ok: false,
+      steps,
+      grantedScopes,
+      identity,
+      idTokenHeader,
+      idTokenClaims,
+      userInfoClaims,
+      roleMapping,
+      groups: roleMapping.effectiveGroups,
+      diagnosis,
+    };
+  }
+
+  steps.push({
+    stage: 'role_mapping',
+    label: 'Group & Role Mapping',
+    status: roleMapping.usedFallback ? 'warn' : 'pass',
+    detail: roleMapping.usedFallback
+      ? roleMapping.warning || `Assigned fallback role (${roleMapping.resolvedRole}).`
+      : `Matched ${roleMapping.matchedRule === 'engineer_group' ? 'Engineer' : 'Support'} group "${roleMapping.matchedGroup}" -> ${roleMapping.resolvedRole}.`,
+  });
+
+  return {
+    ok: true,
+    steps,
+    grantedScopes,
+    identity,
+    idTokenHeader,
+    idTokenClaims,
+    userInfoClaims,
+    roleMapping,
+    groups: roleMapping.effectiveGroups,
+    diagnosis: null,
+  };
+}
+
+export async function exchangeAndVerifyOidcCallback(params: {
+  config: OidcConfig;
+  metadata: OidcDiscoveryMetadata;
+  code: string;
+  redirectUri: string;
+  codeVerifier: string;
+  expectedNonce: string;
+}): Promise<{ email: string; name: string; groups: string[] }> {
+  const result = await exchangeAndInspectOidcCallback({
+    ...params,
+    alwaysFetchUserInfo: false,
+  });
+
+  if (!result.identity) {
+    const diagnosis =
+      result.diagnosis ??
+      diagnoseOidcError({
+        stage: 'token_exchange',
+        error: 'OIDC verification failed',
+        redirectUri: params.redirectUri,
+        scopes: params.config.scopes,
+        groupsClaim: params.config.groupsClaim,
+      });
+    throw new OidcFlowError(diagnosis, result.steps);
+  }
+
+  if (!result.ok && result.diagnosis && result.diagnosis.code !== 'role_denied') {
+    throw new OidcFlowError(result.diagnosis, result.steps);
   }
 
   return {
-    email,
-    name: name || email.split('@')[0] || 'SSO User',
-    groups,
+    email: result.identity.email,
+    name: result.identity.name,
+    groups: result.groups,
   };
 }
 

@@ -1,12 +1,14 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Check,
   CheckCircle2,
   Copy,
   KeyRound,
   Loader2,
+  Play,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -14,11 +16,15 @@ import {
 } from 'lucide-react';
 import type { UserRole } from '@/db/schema';
 import type { SafeOidcSettingsView } from '@/lib/auth/oidc';
+import type { OidcDiagnosticReport } from '@/lib/auth/oidc-diagnostics';
+import { OidcDiagnosticsPanel } from './OidcDiagnosticsPanel';
 
 interface SsoSettingsClientProps {
   initialSettings: SafeOidcSettingsView;
   callbackUrl: string;
   configuredAppBaseUrl: string | null;
+  initialTestReport?: OidcDiagnosticReport | null;
+  initialLastLoginError?: OidcDiagnosticReport | null;
 }
 
 interface DiscoveredEndpoints {
@@ -29,6 +35,7 @@ interface DiscoveredEndpoints {
   userinfoEndpoint?: string;
   scopesSupported?: string[];
   claimsSupported?: string[];
+  tokenEndpointAuthMethodsSupported?: string[];
 }
 
 function suggestProviderLabel(issuer: string): string {
@@ -63,7 +70,10 @@ export function SsoSettingsClient({
   initialSettings,
   callbackUrl,
   configuredAppBaseUrl,
+  initialTestReport = null,
+  initialLastLoginError = null,
 }: SsoSettingsClientProps) {
+  const router = useRouter();
   const [settings, setSettings] = useState<SafeOidcSettingsView>(initialSettings);
 
   const [enabled, setEnabled] = useState(initialSettings.enabled);
@@ -88,6 +98,25 @@ export function SsoSettingsClient({
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [discovered, setDiscovered] = useState<DiscoveredEndpoints | null>(null);
+  const [testReport, setTestReport] = useState<OidcDiagnosticReport | null>(initialTestReport);
+  const [lastLoginError, setLastLoginError] = useState<OidcDiagnosticReport | null>(
+    initialLastLoginError,
+  );
+  const [dismissingDiag, setDismissingDiag] = useState(false);
+
+  const activeDiagnostic = testReport ?? lastLoginError;
+  const canRunTest = Boolean(settings.issuerUrl && settings.clientId && settings.hasClientSecret);
+  const hasUnsavedChanges =
+    Boolean(clientSecret.trim()) ||
+    enabled !== settings.enabled ||
+    providerLabel.trim() !== settings.providerLabel ||
+    issuerUrl.trim().replace(/\/+$/, '') !== settings.issuerUrl.trim().replace(/\/+$/, '') ||
+    clientId.trim() !== settings.clientId ||
+    scopes.trim() !== settings.scopes ||
+    groupsClaim.trim() !== settings.groupsClaim ||
+    engineerGroupsText.trim() !== settings.engineerGroups.join(', ') ||
+    supportGroupsText.trim() !== settings.supportGroups.join(', ') ||
+    defaultRole !== settings.defaultRole;
 
   function syncFormFromView(next: SafeOidcSettingsView) {
     setSettings(next);
@@ -147,9 +176,7 @@ export function SsoSettingsClient({
 
       if (Array.isArray(meta.scopesSupported) && meta.scopesSupported.length > 0) {
         const supportedSet = new Set(meta.scopesSupported);
-        const preferred = ['openid', 'profile', 'email', 'groups'].filter((s) =>
-          supportedSet.has(s),
-        );
+        const preferred = ['openid', 'profile', 'email'].filter((s) => supportedSet.has(s));
         if (preferred.length > 0) {
           setScopes(preferred.join(' '));
         }
@@ -247,6 +274,21 @@ export function SsoSettingsClient({
     }
   }
 
+  async function handleDismissDiagnostic() {
+    setDismissingDiag(true);
+    try {
+      const qs = testReport ? `?testId=${encodeURIComponent(testReport.id)}` : '';
+      await fetch(`/api/settings/oidc/diagnostics${qs}`, { method: 'DELETE' });
+      setTestReport(null);
+      setLastLoginError(null);
+      if (typeof window !== 'undefined' && window.location.search.includes('oidc_test=')) {
+        router.replace('/settings/sso');
+      }
+    } finally {
+      setDismissingDiag(false);
+    }
+  }
+
   const sourceBadge =
     settings.source === 'database' ? (
       <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-semibold text-blue-800 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-200">
@@ -331,9 +373,14 @@ export function SsoSettingsClient({
                 Register this exact URL in your Identity Provider OAuth2 client.
               </p>
             </div>
-            <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
-              PKCE S256
-            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                PKCE S256
+              </span>
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                client_secret_post
+              </span>
+            </div>
           </div>
 
           <div className="flex items-center justify-between gap-2.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-800 dark:bg-slate-950/70">
@@ -387,6 +434,20 @@ export function SsoSettingsClient({
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
           <span>{saveMessage}</span>
         </div>
+      ) : null}
+
+      {activeDiagnostic ? (
+        <OidcDiagnosticsPanel
+          report={activeDiagnostic}
+          onDismiss={() => void handleDismissDiagnostic()}
+          dismissing={dismissingDiag}
+          onSelectGroupsClaim={(claimName) => {
+            setGroupsClaim(claimName);
+            setSaveMessage(
+              `Updated Groups Claim Name to "${claimName}". Click "Save OIDC Settings" to apply.`,
+            );
+          }}
+        />
       ) : null}
 
       {/* OIDC Form */}
@@ -476,6 +537,16 @@ export function SsoSettingsClient({
                 <div>JWKS: {discovered.jwksUri}</div>
                 {discovered.userinfoEndpoint ? (
                   <div>UserInfo: {discovered.userinfoEndpoint}</div>
+                ) : null}
+                {discovered.tokenEndpointAuthMethodsSupported &&
+                discovered.tokenEndpointAuthMethodsSupported.length > 0 ? (
+                  <div className="pt-0.5">
+                    Token Auth Methods Supported:{' '}
+                    {discovered.tokenEndpointAuthMethodsSupported.join(', ')}
+                    {discovered.tokenEndpointAuthMethodsSupported.includes('client_secret_post')
+                      ? ' (client_secret_post supported)'
+                      : ' (Warning: client_secret_post not listed)'}
+                  </div>
                 ) : null}
               </dl>
             </div>
@@ -639,15 +710,51 @@ export function SsoSettingsClient({
           </div>
         </div>
 
-        <div className="flex items-center justify-end gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-          <button
-            type="submit"
-            disabled={saving || resetting}
-            className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
-          >
-            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
-            <span>{saving ? 'Saving…' : 'Save OIDC Settings'}</span>
-          </button>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-4 dark:border-slate-800">
+          <div className="text-[11px] text-slate-500 dark:text-slate-400">
+            {!canRunTest ? (
+              <span>Save Issuer URL, Client ID, and Client Secret to run an interactive SSO test.</span>
+            ) : hasUnsavedChanges ? (
+              <span className="font-medium text-amber-700 dark:text-amber-400">
+                You have unsaved changes — click &ldquo;Save OIDC Settings&rdquo; before testing.
+              </span>
+            ) : (
+              <span>
+                Test signs you in via the IdP in a separate inspection flow and displays decoded
+                claims without changing your current session.
+              </span>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {canRunTest ? (
+              <a
+                href="/api/auth/oidc/login?mode=test"
+                className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 shadow-xs transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700"
+              >
+                <Play className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" aria-hidden="true" />
+                <span>Test SSO &amp; Inspect Claims</span>
+              </a>
+            ) : (
+              <button
+                type="button"
+                disabled
+                className="inline-flex min-h-10 cursor-not-allowed items-center gap-2 rounded-lg border border-slate-200 bg-slate-100 px-4 py-2 text-xs font-semibold text-slate-400 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-600"
+              >
+                <Play className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Test SSO &amp; Inspect Claims</span>
+              </button>
+            )}
+
+            <button
+              type="submit"
+              disabled={saving || resetting}
+              className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:opacity-60"
+            >
+              {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" /> : null}
+              <span>{saving ? 'Saving…' : 'Save OIDC Settings'}</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>

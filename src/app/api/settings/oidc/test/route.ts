@@ -29,6 +29,9 @@ export async function POST(request: Request) {
             ...(metadata.userinfo_endpoint ? { userinfoEndpoint: metadata.userinfo_endpoint } : {}),
             ...(metadata.scopes_supported ? { scopesSupported: metadata.scopes_supported } : {}),
             ...(metadata.claims_supported ? { claimsSupported: metadata.claims_supported } : {}),
+            ...(metadata.token_endpoint_auth_methods_supported
+              ? { tokenEndpointAuthMethodsSupported: metadata.token_endpoint_auth_methods_supported }
+              : {}),
           },
         },
         { status: 200 },

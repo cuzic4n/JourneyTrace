@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle, KeyRound } from 'lucide-react';
+import { AlertCircle, KeyRound, Lightbulb } from 'lucide-react';
 import type { PublicOidcConfig } from '@/lib/auth/oidc';
 import { PasswordInput } from './PasswordInput';
 import { TextInput } from './TextInput';
@@ -16,9 +16,14 @@ interface FieldErrors {
 interface LoginFormProps {
   oidc?: PublicOidcConfig;
   initialSsoError?: string | null;
+  initialSsoHint?: string | null;
 }
 
-export function LoginForm({ oidc, initialSsoError = null }: LoginFormProps = {}) {
+export function LoginForm({
+  oidc,
+  initialSsoError = null,
+  initialSsoHint = null,
+}: LoginFormProps = {}) {
   const router = useRouter();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -28,6 +33,7 @@ export function LoginForm({ oidc, initialSsoError = null }: LoginFormProps = {})
   const [touched, setTouched] = useState<Partial<Record<keyof FieldErrors, boolean>>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
   const [submitError, setSubmitError] = useState<string | null>(initialSsoError);
+  const [ssoHint, setSsoHint] = useState<string | null>(initialSsoHint);
   const [submitting, setSubmitting] = useState(false);
 
   function validateField(field: keyof FieldErrors, val: string): string | undefined {
@@ -51,6 +57,7 @@ export function LoginForm({ oidc, initialSsoError = null }: LoginFormProps = {})
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setSubmitError(null);
+    setSsoHint(null);
 
     const nextErrors: FieldErrors = {
       email: validateEmail(email),
@@ -114,12 +121,20 @@ export function LoginForm({ oidc, initialSsoError = null }: LoginFormProps = {})
       ) : null}
 
       {submitError ? (
-        <div
-          role="alert"
-          className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300"
-        >
-          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-          <span>{submitError}</span>
+        <div role="alert" className="flex flex-col gap-2">
+          <div className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{submitError}</span>
+          </div>
+          {ssoHint ? (
+            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:border-amber-900/70 dark:bg-amber-950/50 dark:text-amber-200">
+              <Lightbulb className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+              <div>
+                <span className="font-semibold">Federation Hint: </span>
+                <span>{ssoHint}</span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
