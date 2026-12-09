@@ -52,6 +52,7 @@ interface TenantFormState {
   name: string;
   fqdn: string;
   realm: string;
+  additionalRealmsText: string;
   serviceAccountId: string;
   serviceAccountJwk: string;
   logApiKey: string;
@@ -91,6 +92,7 @@ function createEmptyFormState(): TenantFormState {
     name: '',
     fqdn: '',
     realm: 'alpha',
+    additionalRealmsText: '',
     serviceAccountId: '',
     serviceAccountJwk: '',
     logApiKey: '',
@@ -109,6 +111,7 @@ function tenantToFormState(tenant: SerializedTenant): TenantFormState {
     name: tenant.name,
     fqdn: tenant.fqdn,
     realm: tenant.realm,
+    additionalRealmsText: (tenant.additionalRealms ?? []).join(', '),
     serviceAccountId: tenant.serviceAccountId,
     serviceAccountJwk: '',
     logApiKey: tenant.logApiKey,
@@ -271,6 +274,10 @@ export function TenantSettingsClient({
         name: form.name.trim(),
         fqdn: form.fqdn.trim(),
         realm: form.realm.trim() || 'alpha',
+        additionalRealms: form.additionalRealmsText
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean),
         serviceAccountId: form.serviceAccountId.trim(),
         logApiKey: form.logApiKey.trim(),
         managedUserObject: form.managedUserObject.trim() || null,
@@ -510,6 +517,9 @@ export function TenantSettingsClient({
                       </h3>
                       <p className="mt-0.5 truncate font-mono text-xs text-slate-600 dark:text-slate-400">
                         {tenant.fqdn} · realm:{tenant.realm}
+                        {tenant.additionalRealms && tenant.additionalRealms.length > 0
+                          ? ` (+${tenant.additionalRealms.join(', ')})`
+                          : ''}
                       </p>
                     </div>
                     <ScheduleBadge evaluation={evalResult} />
@@ -728,6 +738,29 @@ export function TenantSettingsClient({
                   className="min-h-12 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-base text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
                 />
               </div>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor="tenant-additional-realms" className="text-sm font-medium">
+                Additional Realms{' '}
+                <span className="text-xs font-normal text-slate-500">
+                  (optional, comma-separated)
+                </span>
+              </label>
+              <input
+                id="tenant-additional-realms"
+                name="additionalRealmsText"
+                type="text"
+                value={form.additionalRealmsText}
+                onChange={(e) =>
+                  setForm((prev) => ({ ...prev, additionalRealmsText: e.target.value }))
+                }
+                placeholder="bravo, root"
+                spellCheck={false}
+                autoCapitalize="none"
+                autoCorrect="off"
+                className="min-h-11 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">

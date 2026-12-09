@@ -2,7 +2,8 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertCircle } from 'lucide-react';
+import { AlertCircle, KeyRound } from 'lucide-react';
+import type { PublicOidcConfig } from '@/lib/auth/oidc';
 import { PasswordInput } from './PasswordInput';
 import { TextInput } from './TextInput';
 import { validateEmail, validateRequiredPassword } from './validation';
@@ -12,7 +13,12 @@ interface FieldErrors {
   password?: string;
 }
 
-export function LoginForm() {
+interface LoginFormProps {
+  oidc?: PublicOidcConfig;
+  initialSsoError?: string | null;
+}
+
+export function LoginForm({ oidc, initialSsoError = null }: LoginFormProps = {}) {
   const router = useRouter();
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
@@ -21,7 +27,7 @@ export function LoginForm() {
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState<Partial<Record<keyof FieldErrors, boolean>>>({});
   const [errors, setErrors] = useState<FieldErrors>({});
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<string | null>(initialSsoError);
   const [submitting, setSubmitting] = useState(false);
 
   function validateField(field: keyof FieldErrors, val: string): string | undefined {
@@ -87,6 +93,26 @@ export function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} noValidate className="flex flex-col gap-5">
+      {oidc?.enabled ? (
+        <>
+          <a
+            href="/api/auth/oidc/login"
+            className="inline-flex min-h-12 w-full items-center justify-center gap-2 rounded-lg border border-slate-300 bg-slate-900 px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-slate-200"
+          >
+            <KeyRound className="h-4 w-4" aria-hidden="true" />
+            <span>Sign in with {oidc.providerLabel}</span>
+          </a>
+
+          <div className="relative flex items-center py-0.5">
+            <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+            <span className="mx-3 shrink-0 text-[11px] font-medium uppercase tracking-wider text-slate-400">
+              or sign in with email
+            </span>
+            <div className="flex-grow border-t border-slate-200 dark:border-slate-800" />
+          </div>
+        </>
+      ) : null}
+
       {submitError ? (
         <div
           role="alert"

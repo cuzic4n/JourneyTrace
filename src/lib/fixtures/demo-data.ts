@@ -368,12 +368,28 @@ export function buildDemoUserSnapshot(nowMs: number = resolveDemoAnchorMs()): Us
     id: DEMO_ALICE_USER.id,
     userName: DEMO_ALICE_USER.userName,
     mail: DEMO_ALICE_USER.mail,
+    displayName: 'Alice Mercer',
     accountStatus: 'active',
     isLocked: false,
     isExpired: false,
     lockoutUntil: null,
     accountExpiresAt: null,
     fetchedAt: new Date().toISOString(),
+    organizations: [
+      { id: 'org-acme-corp', name: 'Acme Corp' },
+      { id: 'org-iam-engineering', name: 'IAM Engineering' },
+    ],
+    roles: [
+      { id: 'role-employee', name: 'Employee' },
+      { id: 'role-mfa-enrolled', name: 'MFA Enrolled' },
+    ],
+    groups: [{ id: 'grp-okta-migration', name: 'Passkey Pilot Users' }],
+    profileAttributes: {
+      department: 'Identity & Access Management',
+      title: 'Staff IAM Engineer',
+      city: 'San Francisco',
+    },
+    activeSessionCount: 2,
     devices: [
       {
         id: 'webauthn-alice-001',

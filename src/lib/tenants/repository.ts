@@ -1,6 +1,7 @@
 import { asc, eq } from 'drizzle-orm';
 import { getDb, type Database } from '@/db';
 import { tenants } from '@/db/schema';
+import { assertSafePathSegment } from '@/lib/aic/errors';
 import { HttpRequestError } from '@/lib/auth/rbac';
 import { decryptSecret, encryptSecret } from '@/lib/crypto/secrets';
 import {
@@ -18,6 +19,7 @@ export interface SafeTenant {
   name: string;
   fqdn: string;
   realm: string;
+  additionalRealms?: string[];
   serviceAccountId: string;
   hasServiceAccountJwk: boolean;
   logApiKey: string;
@@ -39,6 +41,7 @@ export interface TenantWithSecrets {
   name: string;
   fqdn: string;
   realm: string;
+  additionalRealms?: string[];
   serviceAccountId: string;
   serviceAccountJwk: string;
   logApiKey: string;
@@ -58,6 +61,7 @@ export interface CreateTenantInput {
   name: string;
   fqdn: string;
   realm?: string;
+  additionalRealms?: string[] | null;
   serviceAccountId: string;
   serviceAccountJwk: string;
   logApiKey: string;
@@ -75,6 +79,7 @@ export interface UpdateTenantInput {
   name?: string;
   fqdn?: string;
   realm?: string;
+  additionalRealms?: string[] | null;
   serviceAccountId?: string;
   serviceAccountJwk?: string | null;
   logApiKey?: string;
@@ -102,6 +107,68 @@ function normalizeOptionalText(value: string | null | undefined): string | null 
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function normalizeAdditionalRealms(
+  raw: string[] | null | undefined,
+  primaryRealm: string,
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>([primaryRealm]);
+  const cleaned: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    const safe = assertSafePathSegment(trimmed, 'Additional realm', 'INVALID_REALM');
+    if (!seen.has(safe)) {
+      seen.add(safe);
+      cleaned.push(safe);
+    }
+  }
+  return cleaned;
+}
+
+function normalizeStoredRealms(
+  raw: string[] | null | undefined,
+  primaryRealm: string,
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>([primaryRealm]);
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+  }
+  return out;
+}
+
+/**
+ * Returns a shallow copy of `tenant` scoped to `requestedRealm` (if supplied and valid),
+ * also adapting a default `${oldRealm}_user` managed object to `${newRealm}_user`.
+ */
+export function withTenantRealm<T extends { realm: string; managedUserObject?: string | null }>(
+  tenant: T,
+  requestedRealm?: string | null,
+): T {
+  const cleanRequested = requestedRealm?.trim();
+  if (!cleanRequested || cleanRequested === tenant.realm) {
+    return tenant;
+  }
+  const safeRealm = assertSafePathSegment(cleanRequested, 'Tenant realm', 'INVALID_REALM');
+  const prevDefaultObject = `${tenant.realm}_user`;
+  const nextManagedObject =
+    !tenant.managedUserObject || tenant.managedUserObject === prevDefaultObject
+      ? `${safeRealm}_user`
+      : tenant.managedUserObject;
+  return {
+    ...tenant,
+    realm: safeRealm,
+    managedUserObject: nextManagedObject,
+  };
+}
+
 async function resolveSafeHostname(
   fqdnOrUrl: string,
   validateOpts?: ValidateTenantFqdnOptions,
@@ -121,6 +188,7 @@ function toSafeTenant(row: TenantRow): SafeTenant {
     name: row.name,
     fqdn: row.fqdn,
     realm: row.realm,
+    additionalRealms: normalizeStoredRealms(row.additionalRealms, row.realm),
     serviceAccountId: row.serviceAccountId,
     hasServiceAccountJwk: row.serviceAccountJwkEnc.length > 0,
     logApiKey: row.logApiKey,
@@ -177,6 +245,7 @@ export async function getTenantWithSecrets(
     name: row.name,
     fqdn: row.fqdn,
     realm: row.realm,
+    additionalRealms: normalizeStoredRealms(row.additionalRealms, row.realm),
     serviceAccountId: row.serviceAccountId,
     serviceAccountJwk: decryptSecret(row.serviceAccountJwkEnc),
     logApiKey: row.logApiKey,
@@ -210,13 +279,19 @@ export async function createTenant(
     throw new HttpRequestError(400, 'Log API secret is required', 'VALIDATION_ERROR');
   }
 
-  const realm = input.realm?.trim() || 'alpha';
+  const realm = assertSafePathSegment(
+    input.realm?.trim() || 'alpha',
+    'Tenant realm',
+    'INVALID_REALM',
+  );
+  const additionalRealms = normalizeAdditionalRealms(input.additionalRealms, realm);
   const [created] = await database
     .insert(tenants)
     .values({
       name: input.name.trim(),
       fqdn,
       realm,
+      additionalRealms,
       serviceAccountId: input.serviceAccountId.trim(),
       serviceAccountJwkEnc: encryptSecret(serviceAccountJwk),
       logApiKey: input.logApiKey.trim(),
@@ -267,12 +342,22 @@ export async function updateTenant(
   const trimmedJwk = typeof input.serviceAccountJwk === 'string' ? input.serviceAccountJwk.trim() : '';
   const trimmedLogSecret = typeof input.logApiSecret === 'string' ? input.logApiSecret.trim() : '';
 
+  const nextRealm =
+    input.realm !== undefined
+      ? assertSafePathSegment(input.realm.trim() || 'alpha', 'Tenant realm', 'INVALID_REALM')
+      : existing.realm;
+  const nextAdditionalRealms =
+    input.additionalRealms !== undefined
+      ? normalizeAdditionalRealms(input.additionalRealms, nextRealm)
+      : normalizeStoredRealms(existing.additionalRealms, nextRealm);
+
   const [updated] = await database
     .update(tenants)
     .set({
       name: input.name !== undefined ? input.name.trim() : existing.name,
       fqdn,
-      realm: input.realm !== undefined ? input.realm.trim() || 'alpha' : existing.realm,
+      realm: nextRealm,
+      additionalRealms: nextAdditionalRealms,
       serviceAccountId:
         input.serviceAccountId !== undefined
           ? input.serviceAccountId.trim()

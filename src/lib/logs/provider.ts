@@ -54,6 +54,9 @@ export interface SearchRunsParams {
   beginTime?: string;
   endTime?: string;
   treeName?: string;
+  errorText?: string;
+  debugSources?: DebugLogSource[];
+  realm?: string;
   limit?: number;
 }
 

@@ -1,5 +1,6 @@
 import {
   boolean,
+  integer,
   jsonb,
   pgEnum,
   pgTable,
@@ -72,6 +73,7 @@ export const tenants = pgTable('tenants', {
   isActive: boolean('is_active').notNull().default(true),
   scheduleJson: jsonb('schedule_json').$type<TenantScheduleRecord | null>(),
   logSources: jsonb('log_sources').$type<DebugLogSource[] | null>(),
+  additionalRealms: jsonb('additional_realms').$type<string[] | null>(),
   createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
@@ -113,4 +115,42 @@ export const auditLogs = pgTable('audit_logs', {
   trackingId: text('tracking_id'),
   treeName: text('tree_name'),
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const savedQueries = pgTable('saved_queries', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: text('tenant_id').notNull(),
+  name: text('name').notNull(),
+  query: text('query').notNull().default(''),
+  queryType: text('query_type').notNull().default('auto'),
+  preset: text('preset').notNull().default('15m'),
+  treeName: text('tree_name'),
+  errorText: text('error_text'),
+  statusFilter: text('status_filter').notNull().default('all'),
+  isShared: boolean('is_shared').notNull().default(true),
+  createdBy: uuid('created_by')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+});
+
+export const alertRules = pgTable('alert_rules', {
+  id: uuid('id').defaultRandom().primaryKey(),
+  tenantId: uuid('tenant_id')
+    .notNull()
+    .references(() => tenants.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  treeName: text('tree_name'),
+  windowMinutes: integer('window_minutes').notNull().default(15),
+  failureRateThresholdPct: integer('failure_rate_threshold_pct').notNull().default(25),
+  minRuns: integer('min_runs').notNull().default(5),
+  webhookUrlEnc: text('webhook_url_enc').notNull(),
+  enabled: boolean('enabled').notNull().default(true),
+  lastEvaluatedAt: timestamp('last_evaluated_at', { withTimezone: true }),
+  lastTriggeredAt: timestamp('last_triggered_at', { withTimezone: true }),
+  lastStatus: text('last_status'),
+  lastSummary: text('last_summary'),
+  createdBy: uuid('created_by').references(() => users.id, { onDelete: 'set null' }),
+  createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });

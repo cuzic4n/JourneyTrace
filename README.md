@@ -9,6 +9,9 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 ### Visual Journey Replay & Inner-Tree Navigation
 - **Interactive React Flow Canvas:** Renders your synced AIC authentication tree with per-outcome handles matching AIC Studio, draggable nodes with obstacle-aware edge routing, rolled-up `PageNode` collector badges, and compact step badges inside `InnerTreeEvaluatorNode` sub-trees.
 - **Step-by-Step Replay Scrubber:** Walk `Prev` / `Next` or play through every step while automatically drilling down into nested `InnerTreeEvaluatorNode` sub-trees and returning cleanly to the parent flow.
+- **Latency & Bottleneck Heatmap:** Toggle **Latency Heatmap** on the canvas to highlight slow nodes by tier (`moderate`, `slow`, `critical`) and inspect the **Slowest** step breakdown with `% of total run` and one-click jump in the scrubber.
+- **Side-by-Side Run Comparison:** Click **Compare** on any run card or in the scrubber to align a baseline run and target run step-by-step, highlighting the exact first divergence node/outcome, step deltas, and duration deltas.
+- **Shareable Deep-Links & Ticket Summary:** Syncs selected tenant, realm, run, and step to the URL (`?tenant=...&realm=...&run=...&step=...`) with a one-click **Copy Link** button, plus a one-click **Copy Ticket** button that builds a redacted Markdown incident report for Jira, ServiceNow, or Slack.
 - **Run Identity & Sync Awareness:** Displays the full `trackingId` in the run list and top bar, highlights the active `Viewing` / `Loading…` run, and dims/overlays the canvas while switching traces so large trees never leave stale state unflagged.
 - **Transaction Log Fallback:** If a tree definition cannot be fetched or synced yet, JourneyTrace still reconstructs and displays the correlated step-by-step transaction logs.
 
@@ -16,15 +19,18 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 - **Unwound Jump to Failure:** When a run ends in failure — even when a sub-tree failure routes back to the root `Failure` node — **Jump to Failure** unwinds through nested `InnerTreeEvaluatorNode` frames directly to the originating failing decision node and outcome (e.g., `PushResultVerifierNode` → `FALSE`).
 - **Runtime Log Exceptions:** Detects `ERROR` / script exception events in correlated debug logs (even when caught cleanly so the journey still completes) and surfaces them across canvas nodes, inner-tree badges, the scrubber (**Jump to Exception**), the Node Inspector, and the AI Debugger context.
 
-### Smart Run Search & 21 Official AIC Log Sources
-- **Flexible Run Lookup:** Search by **User, Email, or Transaction ID** (supporting Auto-detect for usernames, emails, bare/wildcard UUIDs, tracking IDs, and browser DevTools `x-forgerock-transactionid` headers) or leave blank to browse recent runs across `15m`, `30m`, `1h`, `6h`, and `24h` presets (defaulting live tenants to `15m`).
+### Smart Run Search, Live Tail, Error Search & Saved Views
+- **Flexible Run Lookup:** Search by **User, Email, or Transaction ID** (supporting Auto-detect for usernames, emails, bare/wildcard UUIDs, tracking IDs, and browser DevTools `x-forgerock-transactionid` headers), filter by **Status** (`All` / `Failed` / `Abandoned` / `Success`), or leave blank to browse recent runs across `15m`, `30m`, `1h`, `6h`, and `24h` presets (defaulting live tenants to `15m`).
+- **Full-Text Error Search:** Use **Error / Log Text** (e.g. `TypeError`, `403`, `timeout`) to search debug log payloads/messages/exceptions via `/monitoring/logs` and correlate matching `transactionId`s back to their authentication runs.
+- **Live Tail & Saved Views:** Toggle **Live Tail** to auto-poll every 10s with `New` run badges while testing active journeys, and bookmark common filter sets under **Saved Views** per tenant.
 - **Reliable 6h / 24h Discovery:** Pushes **Journey Filter** (`treeName`) down into AIC's `_queryFilter` (`entries/info/treeName` & `entries/moduleId`) and slices blank-query discovery progressively newest-first (`1h → 2h → 3h → 6h → 12h`), preventing AIC's oldest-first pagination from filling `6h`/`24h` windows with older background events.
+- **Multi-Realm Switching:** Configure additional realms per tenant (`alpha`, `bravo`, etc.) in **Tenants** and switch realms directly in the workbench without duplicating credentials.
 - **Signal-to-Noise Cleanup:** Filters platform-internal journeys such as `FRServiceAccountInternal` out of default search results and merges overlapping tracking IDs cleanly into unified runs.
 - **All 21 AIC Log Sources:** `am-authentication` is always-on for Pass 1 run discovery; `am-everything` is enabled by default for deep debug correlation, with `idm-everything` opt-in and every other AM, IDM, Platform/IGA, and Web Services source selectable in the top bar.
 - **Live Activity & Copy Debug:** Real-time activity strip tracks every AIC API query with timing, plus a one-click **Copy Debug** button that captures a sanitized diagnostic snapshot JSON for sharing or bug reports.
 
-### Live User & MFA Device Inspector (Trace-Correlated)
-- **Ephemeral IDM & AM 2FA Inspection:** Query live user lockout, expiration, and enrolled `WebAuthn / Passkey`, `OATH TOTP`, `PingOne Push`, and `Bound Device` records directly from IDM & AM without writing user profiles to PostgreSQL; raw public keys, shared secrets, and recovery codes are stripped server-side.
+### Live User, Directory & MFA Device Inspector (Trace-Correlated)
+- **Ephemeral IDM, Directory & AM 2FA Inspection:** Query live user lockout, expiration, **Directory Context** (organizations, roles, groups, safe profile attributes, and active AM session count), and enrolled `WebAuthn / Passkey`, `OATH TOTP`, `PingOne Push`, and `Bound Device` records directly from IDM & AM without writing user profiles to PostgreSQL; raw public keys, shared secrets, passwords, and recovery codes are stripped server-side.
 - **MFA Activity in Current Run:** Summarizes every MFA step executed in the loaded trace with outcome pills, click-to-jump `Step #` links back to the canvas, and **Enrollment mismatch** alerts when a journey attempts a factor for which the user has 0 enrolled devices.
 - **Three-Tier Device Highlighting:** Guards on principal identity (hiding highlights if you inspect a different user) and flags matching devices with honest confidence badges:
   1. **Exact Log Match (`exact_log`):** Device UUID found in correlated debug logs (`Used in this run` / `Registered in this run` / `Failed in this run`).
@@ -39,11 +45,13 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 
 ## Architecture, RBAC & Security
 
-- **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (33 test files, 230 tests).
+- **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (38 test files).
 - **Container Startup:** Single self-contained `Dockerfile` (`node:24-alpine`) paired with PostgreSQL 16 (`docker-compose.yml`). On container boot, `docker-entrypoint.sh` executes `scripts/migrate.mjs` to apply `drizzle/*.sql` before launching `server.js`.
 - **Role-Based Access Control (RBAC):**
-  - `iam_engineer`: Full administrative access — manage AIC tenants & schedules (`/settings/tenants`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
+  - `iam_engineer`: Full administrative access — manage AIC tenants, additional realms & schedules (`/settings/tenants`), configure failure spike webhook alerts (`/settings/alerts`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
   - `tier2_support`: Operational troubleshooting — search runs, replay journeys, inspect user/MFA state, and use the AI Debugger with server-side redaction (script source code, raw diagnostic payloads, and tenant secrets are stripped before reaching the browser or LLM tools).
+- **OIDC / Corporate SSO Login:** Optional PKCE (`S256`) OpenID Connect login (`/api/auth/oidc/login` + `/api/auth/oidc/callback`) mapping IdP group claims (`OIDC_ENGINEER_GROUPS`, `OIDC_SUPPORT_GROUPS`) directly to `iam_engineer` and `tier2_support`.
+- **Failure Spike Webhook Alerts (`/settings/alerts`):** Configure failure-rate rules per tenant/journey with encrypted HTTPS Slack/Teams webhook targets (SSRF-guarded) and on-demand or webhook evaluation (`/api/alerts/:id/evaluate`).
 - **Encrypted Multi-Tenant Secrets:** PingOne AIC Service Account JWKs and Log API secrets are encrypted at rest with AES-256-GCM (`TENANT_ENCRYPTION_KEY`) and are write-only via API/UI.
 - **SSRF & Cookie Hardening:** Outbound AIC requests enforce HTTPS-only DNS/IP validation (and optional `TENANT_ALLOWED_DOMAIN_SUFFIXES`), paired with PostgreSQL-backed 256-bit hashed session cookies.
 - **Immutable Audit Trail (`/settings/audit`):** Records authentication, tenant admin, journey sync, run lookup, trace inspection, user snapshot, and AI debug events in `audit_logs`. Target identifiers (`username`, `mail`, `userId`) are stored in plaintext by default for easier troubleshooting, or normalized and SHA-256 hashed when `AUDIT_HASH_TARGETS=true`.
@@ -84,6 +92,10 @@ Environment variables:
 | `AUDIT_HASH_TARGETS` | No | `false` (default) records plaintext lookup targets in `audit_logs`; set `true` to SHA-256 hash target identifiers. |
 | `TENANT_ALLOWED_DOMAIN_SUFFIXES` | No | Optional comma-separated allowlist of allowed AIC host suffixes (e.g. `forgeblocks.com,id.company.com`) for SSRF hardening. |
 | `COOKIE_SECURE` | No | Optional `true`/`false` override for session cookie `Secure` flag (auto-detected from HTTPS / `x-forwarded-proto`). |
+| `APP_BASE_URL` | For OIDC | External base URL of JourneyTrace (e.g. `https://journeytrace.example.com`) for OIDC redirect URIs. |
+| `OIDC_ISSUER_URL` | For OIDC | OpenID Connect issuer URL (enables SSO button on `/login` alongside `OIDC_CLIENT_ID` & `OIDC_CLIENT_SECRET`). |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (PKCE S256). |
+| `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support` roles (`OIDC_GROUPS_CLAIM` defaults to `groups`). |
 
 ### 2. Build & Start the Stack
 

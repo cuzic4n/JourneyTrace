@@ -51,6 +51,8 @@ interface TenantSelectorProps {
   tenants: SerializedTenant[];
   selectedTenantId: string;
   onSelectTenant: (tenantId: string) => void;
+  activeRealm?: string;
+  onSelectRealm?: (realm: string) => void;
   activeDebugSources?: DebugLogSource[];
   onToggleDebugSource?: (source: DebugLogSource) => void;
   onTestActivity?: (event: TenantTestActivityEvent) => void;
@@ -116,6 +118,8 @@ export function TenantSelector({
   tenants,
   selectedTenantId,
   onSelectTenant,
+  activeRealm,
+  onSelectRealm,
   activeDebugSources,
   onToggleDebugSource,
   onTestActivity,
@@ -289,6 +293,45 @@ export function TenantSelector({
               aria-hidden="true"
             />
           </div>
+
+          {selectedTenant &&
+          !isDemo &&
+          selectedTenant.additionalRealms &&
+          selectedTenant.additionalRealms.length > 0 &&
+          onSelectRealm ? (() => {
+            const realmOptions = [
+              selectedTenant.realm,
+              ...selectedTenant.additionalRealms.filter((r) => r !== selectedTenant.realm),
+            ];
+            return (
+              <div className="flex items-center gap-1.5">
+                <label
+                  htmlFor="workbench-realm-select"
+                  className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400"
+                >
+                  Realm
+                </label>
+                <div className="relative">
+                  <select
+                    id="workbench-realm-select"
+                    value={activeRealm || selectedTenant.realm}
+                    onChange={(e) => onSelectRealm(e.target.value)}
+                    className="min-h-9 appearance-none rounded-lg border border-slate-300 bg-slate-50 py-1.5 pl-2.5 pr-7 font-mono text-xs font-medium text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/30 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                  >
+                    {realmOptions.map((realmName) => (
+                      <option key={realmName} value={realmName}>
+                        {realmName}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    className="pointer-events-none absolute right-2 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500 dark:text-slate-400"
+                    aria-hidden="true"
+                  />
+                </div>
+              </div>
+            );
+          })() : null}
         </div>
 
         {selectedTenant ? (

@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
+  Bell,
   Bot,
   Loader2,
   LogOut,
@@ -50,11 +51,17 @@ import {
   type ActivityStepItem,
 } from '@/lib/replay/activity';
 import {
+  buildWorkbenchDeepLinkUrl,
+  parseWorkbenchDeepLink,
+} from '@/lib/replay/deep-link';
+import {
   dismissFirstTenantBanner,
   readFirstTenantBannerDismissed,
   shouldShowFirstTenantOnboarding,
   subscribeFirstTenantBannerDismissed,
 } from '@/lib/replay/onboarding';
+import type { RunStatusFilter, SavedQueryRecord } from '@/lib/replay/saved-queries';
+import { buildTicketSummaryMarkdown } from '@/lib/replay/ticket-summary';
 import { getTrackingIdShortSuffix } from '@/lib/replay/tracking-id';
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { AiDebuggerPanel } from '@/components/ai/AiDebuggerPanel';
@@ -62,6 +69,7 @@ import { ActivityStatusBar } from './ActivityStatusBar';
 import { JourneyCanvas } from './JourneyCanvas';
 import { NodeInspector } from './NodeInspector';
 import { ReplayScrubber } from './ReplayScrubber';
+import { RunCompareModal } from './RunCompareModal';
 import { RunSearchPanel, type RunSearchCriteria } from './RunSearchPanel';
 import {
   TenantSelector,
@@ -171,6 +179,12 @@ export function WorkbenchClient({
     const initialIsDemo = Boolean(initial?.isDemo || initial?.id === DEMO_TENANT_ID);
     return initialIsDemo ? '1h' : '15m';
   });
+  const [activeRealm, setActiveRealm] = useState<string>(() => {
+    const firstActiveReal = initialTenants.find((t) => !t.isDemo && t.isActive);
+    const demo = initialTenants.find((t) => t.id === DEMO_TENANT_ID || t.isDemo);
+    const initial = firstActiveReal ?? demo ?? initialTenants[0];
+    return initial?.realm ?? 'alpha';
+  });
 
   const [runs, setRuns] = useState<JourneyRunSummary[]>([]);
   const [hasSearched, setHasSearched] = useState(false);
@@ -203,6 +217,14 @@ export function WorkbenchClient({
   const [aiPanelExpanded, setAiPanelExpanded] = useState(false);
   const [isResizingAiPanel, setIsResizingAiPanel] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
+
+  const [liveTailActive, setLiveTailActive] = useState(false);
+  const [newRunTrackingIds, setNewRunTrackingIds] = useState<Set<string>>(() => new Set());
+  const [savedQueries, setSavedQueries] = useState<SavedQueryRecord[]>([]);
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [compareTargetTrace, setCompareTargetTrace] = useState<JourneyTrace | null>(null);
+  const [compareLoading, setCompareLoading] = useState(false);
+  const [compareError, setCompareError] = useState<string | null>(null);
 
   const needsFirstTenantSetup = shouldShowFirstTenantOnboarding(user.role, initialTenants);
   const [onboardingBannerDismissedLocal, setOnboardingBannerDismissedLocal] = useState(false);
@@ -263,6 +285,9 @@ export function WorkbenchClient({
 
   const activeRequestRef = useRef(0);
   const testActivityIdRef = useRef<string | null>(null);
+  const lastSearchCriteriaRef = useRef<RunSearchCriteria | null>(null);
+  const didHydrateDeepLinkRef = useRef(false);
+  const compareRequestRef = useRef(0);
 
   const selectedTenant =
     initialTenants.find((t) => t.id === selectedTenantId) ?? initialTenants[0] ?? null;
@@ -308,6 +333,11 @@ export function WorkbenchClient({
     setSelectedNodeId(null);
     setActivityEntries([]);
     setAsleepError(null);
+    setLiveTailActive(false);
+    setNewRunTrackingIds(new Set());
+    setCompareModalOpen(false);
+    setCompareTargetTrace(null);
+    setCompareError(null);
   }
 
   const hasAutoLoadedDemoRef = useRef(false);
@@ -493,11 +523,18 @@ export function WorkbenchClient({
     const nextTenant = initialTenants.find((t) => t.id === nextTenantId);
     const nextIsDemo = Boolean(nextTenant?.isDemo || nextTenant?.id === DEMO_TENANT_ID);
     setSelectedPreset(nextIsDemo ? '1h' : '15m');
+    setActiveRealm(nextTenant?.realm ?? 'alpha');
     setActiveDebugSources(resolveTenantLogSources(nextTenant?.logSources));
     setDrawerUserSeed(null);
     if (nextTenantId === DEMO_TENANT_ID) {
       void handleLoadDemoInitial(nextTenantId);
     }
+  }
+
+  function handleSelectRealm(nextRealm: string) {
+    if (!nextRealm || nextRealm === activeRealm) return;
+    resetRunState();
+    setActiveRealm(nextRealm);
   }
 
   function handleSwitchToDemo() {
@@ -537,6 +574,7 @@ export function WorkbenchClient({
   const handleSearch = useCallback(
     async (criteria: RunSearchCriteria) => {
       if (!selectedTenant) return;
+      lastSearchCriteriaRef.current = criteria;
       const reqId = ++activeRequestRef.current;
       setSearching(true);
       setSearchError(null);
@@ -545,7 +583,9 @@ export function WorkbenchClient({
       const windowLabel = criteria.preset ?? 'custom';
       const filterDesc = criteria.query.trim()
         ? `filter "${criteria.query.trim()}"`
-        : 'recent runs';
+        : criteria.errorText?.trim()
+          ? `error "${criteria.errorText.trim()}"`
+          : 'recent runs';
       const targetDesc = isDemo ? 'Demo Sandbox' : selectedTenant.fqdn;
 
       const entry = makeActivityEntry({
@@ -570,7 +610,11 @@ export function WorkbenchClient({
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(criteria),
+            body: JSON.stringify({
+              ...criteria,
+              debugSources: activeDebugSources,
+              ...(!isDemo ? { realm: activeRealm } : {}),
+            }),
           },
         );
 
@@ -630,6 +674,7 @@ export function WorkbenchClient({
         }
 
         setRuns(data.runs);
+        setNewRunTrackingIds(new Set());
         setSearchWindow(data.window ?? null);
         setHasSearched(true);
         setActivityEntries((prev) =>
@@ -673,14 +718,20 @@ export function WorkbenchClient({
         }
       }
     },
-    [selectedTenant, isDemo, router],
+    [selectedTenant, isDemo, activeDebugSources, activeRealm, router],
   );
 
   const handleSelectRun = useCallback(
-    async (run: JourneyRunSummary) => {
+    async (run: JourneyRunSummary, initialStepZeroBased?: number | null) => {
       if (!selectedTenant) return;
       const reqId = ++activeRequestRef.current;
       setSelectedRun(run);
+      setNewRunTrackingIds((prev) => {
+        if (!prev.has(run.trackingId)) return prev;
+        const next = new Set(prev);
+        next.delete(run.trackingId);
+        return next;
+      });
       setLoadingRun(true);
       setLoadingMessage(
         isDemo
@@ -692,9 +743,11 @@ export function WorkbenchClient({
       setActiveStepIndex(null);
 
       const traceUrl = buildTraceUrl(selectedTenant.id, run, searchWindow, activeDebugSources);
+      const realmSuffix =
+        !isDemo && activeRealm ? `?realm=${encodeURIComponent(activeRealm)}` : '';
       const journeyUrl =
         run.treeName && run.treeName !== 'Unknown'
-          ? `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(run.treeName)}`
+          ? `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(run.treeName)}${realmSuffix}`
           : null;
 
       const sourcesLabel =
@@ -841,11 +894,13 @@ export function WorkbenchClient({
         }
 
         let traceFailureMsg: string | null = null;
+        let loadedTrace: JourneyTrace | null = null;
         if (traceResult.res.ok && traceResult.body.trace) {
-          setTrace(traceResult.body.trace);
+          loadedTrace = traceResult.body.trace;
+          setTrace(loadedTrace);
           const defaultFocusNode =
-            traceResult.body.trace.run.lastNodeId ??
-            traceResult.body.trace.steps[traceResult.body.trace.steps.length - 1]?.nodeId ??
+            loadedTrace.run.lastNodeId ??
+            loadedTrace.steps[loadedTrace.steps.length - 1]?.nodeId ??
             null;
           setSelectedNodeId(defaultFocusNode);
         } else {
@@ -865,9 +920,11 @@ export function WorkbenchClient({
         }
 
         let journeyFailureMsg: string | null = null;
+        let loadedJourney: JourneyBundle | null = null;
         if (journeyResult && journeyResult.res.ok && journeyResult.body.journey) {
-          setJourney(journeyResult.body.journey);
-          setActiveBundle(journeyResult.body.journey);
+          loadedJourney = journeyResult.body.journey;
+          setJourney(loadedJourney);
+          setActiveBundle(loadedJourney);
           setSubTreePath([]);
         } else {
           setJourney(null);
@@ -888,6 +945,27 @@ export function WorkbenchClient({
             if (!journeyAsleep) {
               setJourneyError(failure.detail);
             }
+          }
+        }
+
+        if (
+          loadedTrace &&
+          typeof initialStepZeroBased === 'number' &&
+          Number.isFinite(initialStepZeroBased) &&
+          loadedTrace.steps.length > 0
+        ) {
+          const clampedIdx = Math.max(
+            0,
+            Math.min(loadedTrace.steps.length - 1, Math.floor(initialStepZeroBased)),
+          );
+          setActiveStepIndex(clampedIdx);
+          const target = resolveStepTargetInBundle(loadedJourney, loadedTrace, clampedIdx);
+          if (target) {
+            setSubTreePath(target.subTreePath);
+            setActiveBundle(target.bundle);
+            setSelectedNodeId(target.canvasNodeId);
+          } else {
+            setSelectedNodeId(loadedTrace.steps[clampedIdx]?.nodeId ?? null);
           }
         }
 
@@ -945,7 +1023,7 @@ export function WorkbenchClient({
         }
       }
     },
-    [selectedTenant, isDemo, searchWindow, activeDebugSources, router],
+    [selectedTenant, isDemo, activeRealm, searchWindow, activeDebugSources, router],
   );
 
   const handleToggleDebugSource = useCallback(
@@ -1099,8 +1177,10 @@ export function WorkbenchClient({
     setActivityEntries((prev) => prependActivityEntry(prev, entry));
 
     try {
+      const realmSuffix =
+        !isDemo && activeRealm ? `?realm=${encodeURIComponent(activeRealm)}` : '';
       const res = await fetch(
-        `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(treeName)}/sync`,
+        `/api/tenants/${encodeURIComponent(selectedTenant.id)}/journeys/${encodeURIComponent(treeName)}/sync${realmSuffix}`,
         { method: 'POST' },
       );
 
@@ -1299,6 +1379,372 @@ export function WorkbenchClient({
     setMfaDrawerOpen(true);
   }
 
+  // Load saved views for the selected tenant
+  useEffect(() => {
+    if (!selectedTenantId) return;
+    let cancelled = false;
+    void fetch(`/api/saved-queries?tenantId=${encodeURIComponent(selectedTenantId)}`)
+      .then(async (res) => {
+        if (!res.ok) return;
+        const data = (await res.json().catch(() => ({}))) as {
+          savedQueries?: SavedQueryRecord[];
+        };
+        if (!cancelled && Array.isArray(data.savedQueries)) {
+          setSavedQueries(data.savedQueries);
+        }
+      })
+      .catch(() => {
+        // Non-fatal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedTenantId]);
+
+  // Hydrate initial deep-link (?tenant=...&realm=...&run=...&step=...&window=...)
+  useEffect(() => {
+    if (didHydrateDeepLinkRef.current || typeof window === 'undefined') return;
+    didHydrateDeepLinkRef.current = true;
+    const parsed = parseWorkbenchDeepLink(window.location.search);
+    if (!parsed.tenantId && !parsed.trackingId) return;
+
+    let cancelled = false;
+    void Promise.resolve().then(async () => {
+      if (cancelled) return;
+      const targetTenant =
+        (parsed.tenantId ? initialTenants.find((t) => t.id === parsed.tenantId) : undefined) ??
+        selectedTenant;
+      if (!targetTenant) return;
+
+      const targetIsDemo = Boolean(targetTenant.isDemo || targetTenant.id === DEMO_TENANT_ID);
+      const validRealms = new Set([
+        targetTenant.realm,
+        ...(targetTenant.additionalRealms ?? []),
+      ]);
+      const targetRealm =
+        parsed.realm && validRealms.has(parsed.realm) ? parsed.realm : targetTenant.realm;
+      const targetSources = resolveTenantLogSources(targetTenant.logSources);
+
+      if (targetTenant.id !== selectedTenantId) {
+        setSelectedTenantId(targetTenant.id);
+        setActiveDebugSources(targetSources);
+      }
+      setActiveRealm(targetRealm);
+      if (parsed.preset) {
+        setSelectedPreset(parsed.preset);
+      }
+
+      if (!parsed.trackingId) return;
+
+      const traceQs = new URLSearchParams({
+        debugSources: targetSources.length > 0 ? targetSources.join(',') : 'none',
+      });
+      setLoadingRun(true);
+      setLoadingMessage(`Loading shared run ${parsed.trackingId}…`);
+      try {
+        const traceRes = await fetch(
+          `/api/tenants/${encodeURIComponent(targetTenant.id)}/runs/${encodeURIComponent(parsed.trackingId)}?${traceQs.toString()}`,
+        );
+        const traceData = (await traceRes.json().catch(() => ({}))) as {
+          trace?: JourneyTrace;
+        };
+        if (cancelled || !traceRes.ok || !traceData.trace) return;
+
+        const loadedTrace = traceData.trace;
+        setSelectedRun(loadedTrace.run);
+        setRuns((prev) =>
+          prev.some((r) => r.trackingId === loadedTrace.run.trackingId)
+            ? prev
+            : [loadedTrace.run, ...prev],
+        );
+        setHasSearched(true);
+        setTrace(loadedTrace);
+
+        let loadedJourney: JourneyBundle | null = null;
+        if (loadedTrace.run.treeName && loadedTrace.run.treeName !== 'Unknown') {
+          const realmParam =
+            !targetIsDemo && targetRealm
+              ? `?realm=${encodeURIComponent(targetRealm)}`
+              : '';
+          const jRes = await fetch(
+            `/api/tenants/${encodeURIComponent(targetTenant.id)}/journeys/${encodeURIComponent(loadedTrace.run.treeName)}${realmParam}`,
+          );
+          const jData = (await jRes.json().catch(() => ({}))) as {
+            journey?: JourneyBundle;
+          };
+          if (!cancelled && jRes.ok && jData.journey) {
+            loadedJourney = jData.journey;
+            setJourney(loadedJourney);
+            setActiveBundle(loadedJourney);
+            setSubTreePath([]);
+          }
+        }
+
+        if (cancelled) return;
+        if (
+          typeof parsed.step === 'number' &&
+          loadedTrace.steps.length > 0
+        ) {
+          const idx = Math.max(0, Math.min(loadedTrace.steps.length - 1, parsed.step - 1));
+          setActiveStepIndex(idx);
+          const target = resolveStepTargetInBundle(loadedJourney, loadedTrace, idx);
+          if (target) {
+            setSubTreePath(target.subTreePath);
+            setActiveBundle(target.bundle);
+            setSelectedNodeId(target.canvasNodeId);
+          } else {
+            setSelectedNodeId(loadedTrace.steps[idx]?.nodeId ?? null);
+          }
+        } else {
+          setSelectedNodeId(
+            loadedTrace.run.lastNodeId ??
+              loadedTrace.steps[loadedTrace.steps.length - 1]?.nodeId ??
+              null,
+          );
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingRun(false);
+          setLoadingMessage(null);
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [initialTenants, selectedTenant, selectedTenantId]);
+
+  // Sync URL query params passively for bookmarking/sharing
+  useEffect(() => {
+    if (!didHydrateDeepLinkRef.current || typeof window === 'undefined' || !selectedTenant) {
+      return;
+    }
+    const nextPath = buildWorkbenchDeepLinkUrl(window.location.pathname, {
+      tenantId: selectedTenant.id,
+      realm:
+        !isDemo && activeRealm !== selectedTenant.realm ? activeRealm : undefined,
+      trackingId: trace?.run.trackingId,
+      step: activeStepIndex !== null ? activeStepIndex + 1 : undefined,
+      preset: selectedPreset,
+    });
+    window.history.replaceState(null, '', nextPath);
+  }, [selectedTenant, isDemo, activeRealm, trace?.run.trackingId, activeStepIndex, selectedPreset]);
+
+  // Live Tail auto-polling (10s interval when explicitly toggled on)
+  useEffect(() => {
+    if (!liveTailActive || !selectedTenant) return;
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      const criteria = lastSearchCriteriaRef.current ?? {
+        query: '',
+        queryType: 'auto' as const,
+        preset: selectedPreset,
+      };
+      void fetch(
+        `/api/tenants/${encodeURIComponent(selectedTenant.id)}/runs/search`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            ...criteria,
+            debugSources: activeDebugSources,
+            ...(!isDemo ? { realm: activeRealm } : {}),
+          }),
+        },
+      )
+        .then(async (res) => {
+          if (!res.ok) return;
+          const data = (await res.json().catch(() => ({}))) as {
+            runs?: JourneyRunSummary[];
+            window?: { beginTime: string; endTime: string };
+          };
+          const incoming = data.runs;
+          if (!Array.isArray(incoming)) return;
+          if (data.window) {
+            setSearchWindow(data.window);
+          }
+          setRuns((prev) => {
+            const existingIds = new Set(prev.map((r) => r.trackingId));
+            const brandNew = incoming
+              .filter((r) => !existingIds.has(r.trackingId))
+              .map((r) => r.trackingId);
+            if (brandNew.length > 0) {
+              setNewRunTrackingIds((cur) => {
+                const next = new Set(cur);
+                for (const id of brandNew) next.add(id);
+                return next;
+              });
+            }
+            return incoming;
+          });
+        })
+        .catch(() => {
+          // Silent background poll retry on next tick
+        });
+    }, 10_000);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [liveTailActive, selectedTenant, selectedPreset, activeDebugSources, isDemo, activeRealm]);
+
+  async function handleCopyShareLink(): Promise<boolean> {
+    if (
+      typeof window === 'undefined' ||
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.writeText ||
+      !selectedTenant
+    ) {
+      return false;
+    }
+    const shareUrl = buildWorkbenchDeepLinkUrl(window.location.href, {
+      tenantId: selectedTenant.id,
+      realm: !isDemo && activeRealm !== selectedTenant.realm ? activeRealm : undefined,
+      trackingId: trace?.run.trackingId,
+      step: activeStepIndex !== null ? activeStepIndex + 1 : undefined,
+      preset: selectedPreset,
+    });
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleCopyTicketSummary(): Promise<boolean> {
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.clipboard?.writeText ||
+      !selectedTenant ||
+      !trace
+    ) {
+      return false;
+    }
+    const deepLinkUrl =
+      typeof window !== 'undefined'
+        ? buildWorkbenchDeepLinkUrl(window.location.href, {
+            tenantId: selectedTenant.id,
+            realm: !isDemo && activeRealm !== selectedTenant.realm ? activeRealm : undefined,
+            trackingId: trace.run.trackingId,
+            step: activeStepIndex !== null ? activeStepIndex + 1 : undefined,
+            preset: selectedPreset,
+          })
+        : null;
+    const failureStep =
+      failureTarget && trace.steps[failureTarget.stepIndex]
+        ? trace.steps[failureTarget.stepIndex]
+        : null;
+    const markdown = buildTicketSummaryMarkdown({
+      tenantName: selectedTenant.name,
+      realm: isDemo ? selectedTenant.realm : activeRealm,
+      trace,
+      failureTarget: failureTarget
+        ? {
+            displayName: failureTarget.displayName,
+            nodeType: failureStep?.nodeType,
+            outcome: failureStep?.nodeOutcome,
+            stepIndex: failureTarget.stepIndex,
+          }
+        : null,
+      deepLinkUrl,
+    });
+    try {
+      await navigator.clipboard.writeText(markdown);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleCompareRun(targetRun: JourneyRunSummary) {
+    if (!selectedTenant || !trace) return;
+    const reqId = ++compareRequestRef.current;
+    setCompareModalOpen(true);
+    setCompareLoading(true);
+    setCompareError(null);
+    setCompareTargetTrace(null);
+
+    try {
+      const url = buildTraceUrl(selectedTenant.id, targetRun, searchWindow, activeDebugSources);
+      const res = await fetch(url);
+      const body = (await res.json().catch(() => ({}))) as {
+        trace?: JourneyTrace;
+        error?: string;
+      };
+      if (reqId !== compareRequestRef.current) return;
+      if (!res.ok || !body.trace) {
+        setCompareError(body.error ?? `Unable to load comparison trace (HTTP ${res.status}).`);
+        return;
+      }
+      setCompareTargetTrace(body.trace);
+    } catch {
+      if (reqId !== compareRequestRef.current) return;
+      setCompareError('Network error while fetching comparison run trace.');
+    } finally {
+      if (reqId === compareRequestRef.current) {
+        setCompareLoading(false);
+      }
+    }
+  }
+
+  function handleCompareDefaultRun() {
+    if (!trace) return;
+    const candidate =
+      runs.find(
+        (r) => r.trackingId !== trace.run.trackingId && r.status !== trace.run.status,
+      ) ?? runs.find((r) => r.trackingId !== trace.run.trackingId);
+    if (candidate) {
+      void handleCompareRun(candidate);
+    }
+  }
+
+  async function handleSaveQuery(input: {
+    name: string;
+    query: string;
+    queryType: RunSearchCriteria['queryType'];
+    preset: TimeWindowPreset;
+    treeName?: string;
+    errorText?: string;
+    statusFilter: RunStatusFilter;
+  }): Promise<boolean> {
+    if (!selectedTenant) return false;
+    try {
+      const res = await fetch('/api/saved-queries', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          tenantId: selectedTenant.id,
+          ...input,
+        }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        savedQuery?: SavedQueryRecord;
+      };
+      if (!res.ok || !data.savedQuery) return false;
+      setSavedQueries((prev) => [data.savedQuery!, ...prev]);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function handleDeleteSavedQuery(id: string) {
+    try {
+      const res = await fetch(`/api/saved-queries/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      if (!res.ok) return;
+      setSavedQueries((prev) => prev.filter((item) => item.id !== id));
+    } catch {
+      // ignore
+    }
+  }
+
   async function handleCopyDebugSnapshot(): Promise<boolean> {
     if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
       return false;
@@ -1430,6 +1876,13 @@ export function WorkbenchClient({
                   <ScrollText className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Audit Logs</span>
                 </Link>
+                <Link
+                  href="/settings/alerts"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <Bell className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Alerts</span>
+                </Link>
               </nav>
             ) : null}
           </div>
@@ -1525,6 +1978,8 @@ export function WorkbenchClient({
           tenants={initialTenants}
           selectedTenantId={selectedTenantId}
           onSelectTenant={handleSelectTenant}
+          activeRealm={activeRealm}
+          onSelectRealm={handleSelectRealm}
           activeDebugSources={activeDebugSources}
           onToggleDebugSource={handleToggleDebugSource}
           onTestActivity={handleTestActivity}
@@ -1585,9 +2040,16 @@ export function WorkbenchClient({
                 searching={searching}
                 searchError={searchError}
                 hasSearched={hasSearched}
+                liveTailActive={liveTailActive}
+                onToggleLiveTail={() => setLiveTailActive((prev) => !prev)}
+                newRunTrackingIds={newRunTrackingIds}
+                savedQueries={savedQueries}
+                onSaveQuery={handleSaveQuery}
+                onDeleteSavedQuery={(id) => void handleDeleteSavedQuery(id)}
+                onCompareRun={(targetRun) => void handleCompareRun(targetRun)}
                 onSearch={handleSearch}
                 onPresetChange={setSelectedPreset}
-                onSelectRun={handleSelectRun}
+                onSelectRun={(run) => void handleSelectRun(run)}
                 onInspectUser={handleInspectUser}
                 onCollapse={() => setRunsPanelCollapsed(true)}
               />
@@ -1609,6 +2071,10 @@ export function WorkbenchClient({
               onJumpToException={
                 jumpableExceptionTargets.length > 0 ? handleJumpToException : undefined
               }
+              onCopyLink={handleCopyShareLink}
+              onCopyTicketSummary={handleCopyTicketSummary}
+              canCompare={runs.length >= 2 && Boolean(trace)}
+              onCompareRun={handleCompareDefaultRun}
             />
 
             <JourneyCanvas
@@ -1621,7 +2087,7 @@ export function WorkbenchClient({
               isDemo={isDemo}
               tenantName={selectedTenant?.name}
               tenantFqdn={selectedTenant?.fqdn}
-              tenantRealm={selectedTenant?.realm}
+              tenantRealm={isDemo ? selectedTenant?.realm : activeRealm}
               canManageTenants={user.role === 'iam_engineer'}
               searching={searching}
               loadingJourney={loadingRun}
@@ -1792,10 +2258,11 @@ export function WorkbenchClient({
 
       {selectedTenant ? (
         <UserMfaDrawer
-          key={selectedTenant.id}
+          key={`${selectedTenant.id}:${activeRealm}`}
           open={mfaDrawerOpen}
           tenantId={selectedTenant.id}
           tenantName={selectedTenant.name}
+          tenantRealm={isDemo ? undefined : activeRealm}
           isDemo={isDemo}
           initialUserId={drawerUserSeed}
           trace={trace}
@@ -1809,6 +2276,15 @@ export function WorkbenchClient({
           }}
         />
       ) : null}
+
+      <RunCompareModal
+        open={compareModalOpen}
+        baseline={trace}
+        target={compareTargetTrace}
+        loading={compareLoading}
+        error={compareError}
+        onClose={() => setCompareModalOpen(false)}
+      />
     </div>
   );
 }

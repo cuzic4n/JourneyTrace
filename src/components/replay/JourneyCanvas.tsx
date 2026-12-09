@@ -22,6 +22,7 @@ import {
   AlertCircle,
   ChevronRight,
   Clock,
+  Flame,
   FlaskConical,
   GitBranch,
   Info,
@@ -49,6 +50,7 @@ import {
   formatOutcomeLabel,
 } from '@/lib/graph/layout';
 import { getStepExceptionLogs, isExceptionDebugLog } from '@/lib/logs/exceptions';
+import { analyzeTraceLatency } from '@/lib/replay/latency';
 import { splitTrackingId } from '@/lib/replay/tracking-id';
 import type { JourneyTrace } from '@/lib/logs/provider';
 import { getLogSourceCategory, type DebugLogSource } from '@/lib/logs/sources';
@@ -599,6 +601,7 @@ export function JourneyCanvas({
   const [userPositionsByTree, setUserPositionsByTree] = useState<
     Record<string, Record<string, { x: number; y: number }>>
   >({});
+  const [heatmapEnabled, setHeatmapEnabled] = useState(false);
 
   const activeSubPath = useMemo(() => {
     if (!journey) return [];
@@ -632,15 +635,35 @@ export function JourneyCanvas({
     const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex, {
       rootBundle: journey,
     });
+    const latencyAnalysis = heatmapEnabled ? analyzeTraceLatency(trace) : null;
     const basePositions = computeReadableNodePositions(built.nodes);
     const customPositions = treeKey ? userPositionsByTree[treeKey] ?? {} : {};
 
-    const positionedNodes = built.nodes.map((n) => ({
-      ...n,
-      position: customPositions[n.id] ?? basePositions.get(n.id) ?? n.position,
-      selected: n.id === selectedNodeId,
-      zIndex: n.id === selectedNodeId ? 15 : 10,
-    }));
+    const positionedNodes = built.nodes.map((n) => {
+      const nodeDuration = latencyAnalysis?.nodeMaxDurationMs[n.id];
+      const latencyTier = latencyAnalysis?.nodeLatencyTier[n.id];
+      const latencyPct =
+        latencyAnalysis &&
+        typeof nodeDuration === 'number' &&
+        nodeDuration > 0 &&
+        latencyAnalysis.totalDurationMs > 0
+          ? Math.min(100, Math.round((nodeDuration / latencyAnalysis.totalDurationMs) * 100))
+          : undefined;
+      return {
+        ...n,
+        data: heatmapEnabled
+          ? {
+              ...n.data,
+              heatmapEnabled: true,
+              latencyTier,
+              latencyPct,
+            }
+          : n.data,
+        position: customPositions[n.id] ?? basePositions.get(n.id) ?? n.position,
+        selected: n.id === selectedNodeId,
+        zIndex: n.id === selectedNodeId ? 15 : 10,
+      };
+    });
 
     const routedEdges = built.edges.map((e) => {
       if (e.data?.isSelfLoop || (e.data?.parallelTotal ?? 1) > 1) {
@@ -657,7 +680,16 @@ export function JourneyCanvas({
       nodes: positionedNodes,
       edges: routedEdges,
     };
-  }, [currentBundle, journey, trace, activeStepIndex, selectedNodeId, treeKey, userPositionsByTree]);
+  }, [
+    currentBundle,
+    journey,
+    trace,
+    activeStepIndex,
+    selectedNodeId,
+    treeKey,
+    userPositionsByTree,
+    heatmapEnabled,
+  ]);
 
   const hasCustomPositions = Boolean(
     treeKey &&
@@ -999,6 +1031,23 @@ export function JourneyCanvas({
           <span className="hidden rounded-md border border-slate-200/80 bg-white/80 px-2 py-0.5 text-[11px] text-slate-500 dark:border-slate-700/80 dark:bg-slate-900/80 dark:text-slate-400 xl:inline-flex">
             Drag nodes to rearrange
           </span>
+
+          {trace && trace.steps.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setHeatmapEnabled((prev) => !prev)}
+              aria-pressed={heatmapEnabled}
+              title="Highlight slow nodes and step latency % across the canvas"
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                heatmapEnabled
+                  ? 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-700 dark:bg-orange-950/70 dark:text-orange-200'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Flame className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Latency Heatmap</span>
+            </button>
+          ) : null}
 
           {hasCustomPositions ? (
             <button

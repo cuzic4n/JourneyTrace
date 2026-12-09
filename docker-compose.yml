@@ -36,6 +36,16 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       AUDIT_HASH_TARGETS: ${AUDIT_HASH_TARGETS:-false}
+      APP_BASE_URL: ${APP_BASE_URL:-}
+      OIDC_ISSUER_URL: ${OIDC_ISSUER_URL:-}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:-}
+      OIDC_SCOPES: ${OIDC_SCOPES:-openid profile email groups}
+      OIDC_GROUPS_CLAIM: ${OIDC_GROUPS_CLAIM:-groups}
+      OIDC_ENGINEER_GROUPS: ${OIDC_ENGINEER_GROUPS:-}
+      OIDC_SUPPORT_GROUPS: ${OIDC_SUPPORT_GROUPS:-}
+      OIDC_DEFAULT_ROLE: ${OIDC_DEFAULT_ROLE:-tier2_support}
+      OIDC_PROVIDER_LABEL: ${OIDC_PROVIDER_LABEL:-Single Sign-On (OIDC)}
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then((r)=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 10s

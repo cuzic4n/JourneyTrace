@@ -7,6 +7,7 @@ import { DEMO_TENANT_ID, getDemoUserSnapshot } from '@/lib/fixtures/fixture-prov
 import {
   assertTenantActiveForLiveCall,
   getTenantWithSecrets,
+  withTenantRealm,
 } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -15,11 +16,12 @@ interface RouteContext {
   params: Promise<{ id: string; userId: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   try {
     const actor = await requireSession();
     const { id, userId: rawUserId } = await context.params;
     const userId = decodeRouteParam(rawUserId);
+    const requestedRealm = new URL(request.url).searchParams.get('realm');
 
     if (!userId) {
       throw new HttpRequestError(400, 'User ID is required', 'INVALID_USER_ID');
@@ -33,10 +35,11 @@ export async function GET(_request: Request, context: RouteContext) {
       }
       snapshot = demoSnapshot;
     } else {
-      const tenant = await getTenantWithSecrets(id);
-      if (!tenant) {
+      const rawTenant = await getTenantWithSecrets(id);
+      if (!rawTenant) {
         throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
       }
+      const tenant = withTenantRealm(rawTenant, requestedRealm);
       assertTenantActiveForLiveCall(tenant);
       snapshot = await getUserSnapshot(tenant, userId);
     }

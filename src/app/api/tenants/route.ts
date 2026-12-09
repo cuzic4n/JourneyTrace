@@ -21,6 +21,7 @@ const createTenantBodySchema = z.object({
   name: z.string().trim().min(1, 'Tenant name is required').max(120),
   fqdn: z.string().trim().min(1, 'Tenant FQDN is required').max(255),
   realm: z.string().trim().min(1).max(64).optional(),
+  additionalRealms: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
   serviceAccountId: z.string().trim().min(1, 'Service Account ID is required').max(255),
   serviceAccountJwk: z.string().trim().min(1, 'Service Account JWK is required'),
   logApiKey: z.string().trim().min(1, 'Log API key is required').max(255),

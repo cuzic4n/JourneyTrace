@@ -224,4 +224,26 @@ describe('UserMfaSnapshotView', () => {
     expect(html).not.toContain('MFA Activity in Current Run');
     expect(html).not.toContain('Failed in this run');
   });
+
+  it('renders Directory Context (Read-Only) section when organizations, roles, groups, profile attributes, and session count exist', () => {
+    const html = renderToStaticMarkup(
+      <UserMfaSnapshotView
+        snapshot={makeSnapshot({
+          displayName: 'Admin User',
+          organizations: [{ id: 'org-1', name: 'Hertz Corp' }],
+          roles: [{ id: 'role-1', name: 'IAM Admin' }],
+          groups: [{ id: 'grp-1', name: 'Passkey Pilot' }],
+          profileAttributes: { department: 'Platform Security', city: 'Austin' },
+          activeSessionCount: 3,
+        })}
+      />,
+    );
+
+    expect(html).toContain('Directory Context (Read-Only)');
+    expect(html).toContain('Active AM Sessions: 3');
+    expect(html).toContain('Hertz Corp');
+    expect(html).toContain('IAM Admin');
+    expect(html).toContain('Passkey Pilot');
+    expect(html).toContain('Platform Security');
+  });
 });

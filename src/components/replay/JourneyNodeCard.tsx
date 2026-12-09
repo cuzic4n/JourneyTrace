@@ -208,9 +208,20 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
         ? 'border-orange-600 bg-orange-50/95 ring-4 ring-blue-500/35 shadow-lg dark:border-orange-400 dark:bg-orange-950/60 dark:ring-blue-400/30'
         : STATE_CONTAINER_STYLES[data.visualState];
 
+  const heatmapAccentClass =
+    data.heatmapEnabled && data.latencyTier === 'critical'
+      ? 'ring-4 ring-rose-500/45 border-rose-600 shadow-md'
+      : data.heatmapEnabled && data.latencyTier === 'slow'
+        ? 'ring-4 ring-orange-500/40 border-orange-500 shadow-md'
+        : data.heatmapEnabled && data.latencyTier === 'moderate'
+          ? 'ring-2 ring-amber-400/45 border-amber-500'
+          : data.heatmapEnabled && data.visualState !== 'untraversed'
+            ? 'opacity-85'
+            : '';
+
   return (
     <div
-      className={`relative w-[252px] cursor-grab rounded-xl border-2 p-3 text-left transition-all active:cursor-grabbing ${containerClass} ${
+      className={`relative w-[252px] cursor-grab rounded-xl border-2 p-3 text-left transition-all active:cursor-grabbing ${containerClass} ${heatmapAccentClass} ${
         selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
       }`}
     >
@@ -340,8 +351,26 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
           ) : null}
 
           {data.durationMs !== null ? (
-            <span className="rounded-md bg-slate-200/80 px-1.5 py-0.5 font-mono text-[10px] font-medium text-slate-700 dark:bg-slate-800 dark:text-slate-300">
+            <span
+              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                data.heatmapEnabled && data.latencyTier === 'critical'
+                  ? 'bg-rose-600 font-bold text-white'
+                  : data.heatmapEnabled && data.latencyTier === 'slow'
+                    ? 'bg-orange-600 font-bold text-white'
+                    : data.heatmapEnabled && data.latencyTier === 'moderate'
+                      ? 'bg-amber-200 font-bold text-amber-950 dark:bg-amber-800 dark:text-amber-100'
+                      : 'bg-slate-200/80 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+              }`}
+              title={
+                typeof data.latencyPct === 'number'
+                  ? `${formatDurationDelta(data.durationMs)} (${data.latencyPct}% of total run time)`
+                  : undefined
+              }
+            >
               {formatDurationDelta(data.durationMs)}
+              {data.heatmapEnabled && typeof data.latencyPct === 'number' && data.latencyPct > 0
+                ? ` · ${data.latencyPct}%`
+                : ''}
             </span>
           ) : null}
 

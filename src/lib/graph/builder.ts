@@ -3,6 +3,7 @@ import type { DecodedScript, JourneyBundle } from '@/lib/aic/journeys';
 import { AIC_FAILURE_NODE_ID, AIC_SUCCESS_NODE_ID } from '@/lib/aic/constants';
 import type { JourneyTrace, JourneyTraceStep } from '@/lib/logs/provider';
 import { getStepExceptionLogs, summarizeExceptionLog } from '@/lib/logs/exceptions';
+import type { LatencyTier } from '@/lib/replay/latency';
 
 export type NodeVisualState =
   | 'completed'
@@ -47,6 +48,9 @@ export interface JourneyNodeData extends Record<string, unknown> {
   innerTreeName: string | null;
   hasNestedTree: boolean;
   nestedStepNumbers: number[];
+  heatmapEnabled?: boolean;
+  latencyTier?: LatencyTier;
+  latencyPct?: number;
 }
 
 export interface JourneyEdgeData extends Record<string, unknown> {

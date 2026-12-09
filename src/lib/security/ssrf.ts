@@ -295,3 +295,79 @@ export async function validateTenantFqdn(
     origin: `https://${hostname}`,
   };
 }
+
+/**
+ * Validates an arbitrary outbound HTTPS URL (e.g., OIDC metadata/JWKS endpoints or Slack/Teams
+ * alert webhooks), enforcing HTTPS, blocking userinfo/custom ports/IP literals/internal DNS,
+ * and verifying resolved DNS addresses against all private/loopback/metadata IP ranges.
+ */
+export async function validateOutboundHttpsUrl(
+  rawUrl: string,
+  opts?: ValidateTenantFqdnOptions,
+): Promise<{ url: string; hostname: string }> {
+  if (typeof rawUrl !== 'string') {
+    throw new Error('URL must be a string');
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || /\s/.test(trimmed)) {
+    throw new Error('Invalid outbound HTTPS URL');
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('Malformed outbound URL');
+  }
+
+  if (parsed.protocol !== 'https:') {
+    throw new Error('Only HTTPS URLs are permitted');
+  }
+  if (parsed.username !== '' || parsed.password !== '') {
+    throw new Error('Userinfo credentials are not permitted in URLs');
+  }
+  if (parsed.port !== '' && parsed.port !== '443') {
+    throw new Error('Custom ports are not permitted in outbound URLs');
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  if (!hostname || hostname.length > 253) {
+    throw new Error('Invalid hostname');
+  }
+  const bareHost =
+    hostname.startsWith('[') && hostname.endsWith(']') ? hostname.slice(1, -1) : hostname;
+  if (net.isIP(bareHost) !== 0) {
+    throw new Error('IP literals are not allowed in outbound URLs');
+  }
+  if (
+    hostname === 'localhost' ||
+    hostname.endsWith('.localhost') ||
+    hostname.endsWith('.local') ||
+    hostname.endsWith('.internal')
+  ) {
+    throw new Error(`Unsafe internal hostname rejected: ${hostname}`);
+  }
+  const labels = hostname.split('.');
+  if (labels.length < 2 || labels.some((label) => !HOSTNAME_LABEL_RE.test(label))) {
+    throw new Error('Hostname must be a valid fully-qualified domain name');
+  }
+  if (/^\d+$/.test(labels[labels.length - 1] ?? '')) {
+    throw new Error('Numeric top-level domains are not allowed');
+  }
+
+  const resolver = opts?.resolveAddresses ?? defaultResolveAddresses;
+  const addresses = await resolver(hostname);
+  if (!Array.isArray(addresses) || addresses.length === 0) {
+    throw new Error(`Hostname ${hostname} resolved to no IP addresses`);
+  }
+  for (const address of addresses) {
+    if (isBlockedAddress(address)) {
+      throw new Error(`Hostname ${hostname} resolved to blocked address ${address}`);
+    }
+  }
+
+  return {
+    url: parsed.toString(),
+    hostname,
+  };
+}

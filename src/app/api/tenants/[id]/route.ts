@@ -23,6 +23,7 @@ const updateTenantBodySchema = z.object({
   name: z.string().trim().min(1, 'Tenant name cannot be empty').max(120).optional(),
   fqdn: z.string().trim().min(1, 'Tenant FQDN cannot be empty').max(255).optional(),
   realm: z.string().trim().min(1, 'Realm cannot be empty').max(64).optional(),
+  additionalRealms: z.array(z.string().trim().min(1).max(64)).max(20).nullable().optional(),
   serviceAccountId: z
     .string()
     .trim()

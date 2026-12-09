@@ -11,6 +11,7 @@ import {
   assertTenantActiveForLiveCall,
   getTenantSafe,
   getTenantWithSecrets,
+  withTenantRealm,
 } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -19,11 +20,12 @@ interface RouteContext {
   params: Promise<{ id: string; treeName: string }>;
 }
 
-export async function GET(_request: Request, context: RouteContext) {
+export async function GET(request: Request, context: RouteContext) {
   try {
     const actor = await requireSession();
     const { id, treeName: rawTreeName } = await context.params;
     const treeName = decodeRouteParam(rawTreeName);
+    const requestedRealm = new URL(request.url).searchParams.get('realm');
 
     if (!treeName) {
       throw new HttpRequestError(400, 'Journey tree name is required', 'INVALID_TREE_NAME');
@@ -41,10 +43,11 @@ export async function GET(_request: Request, context: RouteContext) {
       return NextResponse.json({ journey, source: 'fixture' }, { status: 200 });
     }
 
-    const safeTenant = await getTenantSafe(id);
-    if (!safeTenant) {
+    const rawSafeTenant = await getTenantSafe(id);
+    if (!rawSafeTenant) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
     }
+    const safeTenant = withTenantRealm(rawSafeTenant, requestedRealm);
 
     const cached = await getCachedJourneyForRole(safeTenant, treeName, actor.role);
     if (cached) {
@@ -53,10 +56,11 @@ export async function GET(_request: Request, context: RouteContext) {
 
     assertTenantActiveForLiveCall(safeTenant);
 
-    const tenant = await getTenantWithSecrets(id);
-    if (!tenant) {
+    const rawTenant = await getTenantWithSecrets(id);
+    if (!rawTenant) {
       throw new HttpRequestError(404, 'Tenant not found', 'TENANT_NOT_FOUND');
     }
+    const tenant = withTenantRealm(rawTenant, requestedRealm);
     assertTenantActiveForLiveCall(tenant);
 
     const liveBundle = await fetchAndCacheJourney(tenant, treeName);

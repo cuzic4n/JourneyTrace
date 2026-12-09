@@ -95,8 +95,36 @@ export class FixtureLogProvider implements LogProvider {
       };
     }
 
-    const { authEvents } = getDemoRawLogDataset();
+    const { authEvents, debugEvents } = getDemoRawLogDataset();
     let runs = summarizeRunsFromAuthEvents(authEvents);
+
+    const errorText = params.errorText?.trim().toLowerCase();
+    if (errorText) {
+      const matchingTxBaseSet = new Set<string>();
+      for (const ev of debugEvents) {
+        let serialized = '';
+        try {
+          serialized = JSON.stringify(ev.payload ?? ev).toLowerCase();
+        } catch {
+          serialized = '';
+        }
+        if (serialized.includes(errorText)) {
+          const payload =
+            ev.payload && typeof ev.payload === 'object' && !Array.isArray(ev.payload)
+              ? (ev.payload as Record<string, unknown>)
+              : ev;
+          const rawTx = payload.transactionId;
+          if (typeof rawTx === 'string' && rawTx.trim()) {
+            matchingTxBaseSet.add(rawTx.trim().replace(/\/\d+$/, '').toLowerCase());
+          }
+        }
+      }
+      runs = runs.filter((run) =>
+        run.transactionIds.some((tx) =>
+          matchingTxBaseSet.has(tx.replace(/\/\d+$/, '').toLowerCase()),
+        ),
+      );
+    }
 
     if (trimmedQuery) {
       const normalizedQuery = trimmedQuery.toLowerCase();

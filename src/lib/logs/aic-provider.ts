@@ -210,6 +210,31 @@ function computeDebugChunks(
   return chunkTimeWindow(minMs, maxMs);
 }
 
+function extractEventTransactionId(event: RawAicLogEvent): string | null {
+  const payload =
+    event.payload && typeof event.payload === 'object' && !Array.isArray(event.payload)
+      ? (event.payload as Record<string, unknown>)
+      : event;
+  const raw = payload.transactionId ?? event.transactionId;
+  if (typeof raw === 'string' && raw.trim().length > 0) {
+    return raw.trim();
+  }
+  return null;
+}
+
+function stripSubTransactionSuffix(txId: string): string {
+  return txId.replace(/\/\d+$/, '');
+}
+
+function buildErrorTextFilter(errorText: string): string {
+  const escaped = escapeCrestFilterValue(errorText);
+  return buildSingleOrGroupFilter([
+    `/payload/message co "${escaped}"`,
+    `/payload/exception co "${escaped}"`,
+    `/payload/logger co "${escaped}"`,
+  ]);
+}
+
 /**
  * Two-pass PingOne AIC `/monitoring/logs` provider implementing Pass 1 user resolution +
  * chunked `am-authentication` discovery and Pass 2 `trackingId` + `transactionId` trace
@@ -271,14 +296,104 @@ export class AicLogProvider implements LogProvider {
     ]);
   }
 
+  private async searchRunsByErrorText(
+    errorText: string,
+    params: SearchRunsParams,
+    chunks: TimeWindowChunk[],
+  ): Promise<JourneyRunSummary[]> {
+    const requestedSources =
+      params.debugSources !== undefined
+        ? resolveTenantLogSources(params.debugSources)
+        : resolveTenantLogSources(this.tenant.logSources);
+    const searchSources = requestedSources
+      .filter((s) => s !== 'am-authentication')
+      .slice(0, 2);
+    const activeDebugSources: DebugLogSource[] =
+      searchSources.length > 0 ? searchSources : ['am-everything'];
+
+    const reverseChunks = buildNewestFirstDiscoveryChunks(chunks);
+    const errorFilter = buildErrorTextFilter(errorText);
+    const matchedTxPrefixes: string[] = [];
+    const seenTx = new Set<string>();
+
+    for (const chunk of reverseChunks) {
+      const results = await Promise.all(
+        activeDebugSources.map((source) =>
+          queryMonitoringLogs(this.tenant, source, chunk, errorFilter, 2),
+        ),
+      );
+      for (const events of results) {
+        for (const ev of events) {
+          const tx = extractEventTransactionId(ev);
+          if (!tx) continue;
+          const baseTx = stripSubTransactionSuffix(tx);
+          if (!baseTx || seenTx.has(baseTx)) continue;
+          seenTx.add(baseTx);
+          matchedTxPrefixes.push(baseTx);
+          if (matchedTxPrefixes.length >= 40) break;
+        }
+        if (matchedTxPrefixes.length >= 40) break;
+      }
+      if (matchedTxPrefixes.length >= 40) break;
+    }
+
+    if (matchedTxPrefixes.length === 0) {
+      return [];
+    }
+
+    const authEvents: RawAicLogEvent[] = [];
+    for (let i = 0; i < matchedTxPrefixes.length; i += TRANSACTION_BATCH_SIZE) {
+      const batch = matchedTxPrefixes.slice(i, i + TRANSACTION_BATCH_SIZE);
+      const txFilter = buildSingleOrGroupFilter(
+        batch.map((tx) => `/payload/transactionId sw "${escapeCrestFilterValue(tx)}"`),
+      );
+      for (const chunk of chunks) {
+        const events = await queryMonitoringLogs(
+          this.tenant,
+          'am-authentication',
+          chunk,
+          txFilter,
+          MAX_LOG_PAGES,
+        );
+        authEvents.push(...events);
+      }
+    }
+
+    let runs = summarizeRunsFromAuthEvents(authEvents);
+    const treeFilter = params.treeName?.trim();
+    const allowHiddenInternal = Boolean(treeFilter && isHiddenAicInternalTree(treeFilter));
+    if (!allowHiddenInternal) {
+      runs = runs.filter((run) => !isHiddenAicInternalTree(run.treeName));
+    }
+    if (treeFilter) {
+      runs = runs.filter((run) => run.treeName === treeFilter);
+    }
+    const queryFilter = params.query?.trim().toLowerCase();
+    if (queryFilter) {
+      runs = runs.filter(
+        (run) =>
+          run.principal?.toLowerCase().includes(queryFilter) ||
+          run.trackingId.toLowerCase().includes(queryFilter) ||
+          run.transactionIds.some((tx) => tx.toLowerCase().includes(queryFilter)),
+      );
+    }
+    const limit = params.limit && params.limit > 0 ? params.limit : 50;
+    return runs.slice(0, limit);
+  }
+
   async searchRuns(params: SearchRunsParams): Promise<JourneyRunSummary[]> {
     const trimmedQuery = params.query?.trim() ?? '';
+    const trimmedErrorText = params.errorText?.trim() ?? '';
     const isUnfilteredRecent = trimmedQuery.length === 0;
 
     const { chunks } = resolveTimeWindow({
       beginTime: params.beginTime,
       endTime: params.endTime,
     });
+
+    if (trimmedErrorText) {
+      return this.searchRunsByErrorText(trimmedErrorText, params, chunks);
+    }
 
     const treeFilter = params.treeName?.trim();
     const queryFilter = isUnfilteredRecent

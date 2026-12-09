@@ -1,19 +1,25 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
+  Check,
   ChevronLeft,
   ChevronRight,
+  ClipboardList,
+  Flame,
   GitBranch,
+  GitCompareArrows,
   Layers,
+  Link2,
   Pause,
   Play,
   SkipBack,
   SkipForward,
 } from 'lucide-react';
 import { countTraceExceptionLogs, getStepExceptionLogs } from '@/lib/logs/exceptions';
+import { analyzeTraceLatency } from '@/lib/replay/latency';
 import { splitTrackingId } from '@/lib/replay/tracking-id';
 import type { JourneyTrace } from '@/lib/logs/provider';
 
@@ -28,6 +34,10 @@ interface ReplayScrubberProps {
   exceptionTargetLabel?: string;
   exceptionTargetCount?: number;
   onJumpToException?: () => void;
+  onCopyLink?: () => Promise<boolean>;
+  onCopyTicketSummary?: () => Promise<boolean>;
+  onCompareRun?: () => void;
+  canCompare?: boolean;
 }
 
 function formatDurationMs(ms: number): string {
@@ -57,11 +67,17 @@ export function ReplayScrubber({
   exceptionTargetLabel,
   exceptionTargetCount,
   onJumpToException,
+  onCopyLink,
+  onCopyTicketSummary,
+  onCompareRun,
+  canCompare = false,
 }: ReplayScrubberProps) {
   const [playback, setPlayback] = useState<{ trackingId: string; playing: boolean }>({
     trackingId: '',
     playing: false,
   });
+  const [copiedAction, setCopiedAction] = useState<'link' | 'ticket' | null>(null);
+  const [slowestOpen, setSlowestOpen] = useState(false);
 
   const currentTrackingId = trace?.run.trackingId ?? '';
   const isPlaying = Boolean(
@@ -74,6 +90,7 @@ export function ReplayScrubber({
   const { totalExceptions, affectedSteps } = countTraceExceptionLogs(trace);
   const firstAffectedExceptionIndex =
     affectedSteps.length > 0 ? steps.indexOf(affectedSteps[0]!) : -1;
+  const latencyAnalysis = useMemo(() => analyzeTraceLatency(trace, 5), [trace]);
 
   useEffect(() => {
     if (!isPlaying || totalSteps === 0) {
@@ -162,6 +179,16 @@ export function ReplayScrubber({
     }
     if (firstAffectedExceptionIndex < 0) return;
     onChangeStepIndex(firstAffectedExceptionIndex);
+  }
+
+  async function handleCopyAction(kind: 'link' | 'ticket', fn?: () => Promise<boolean>) {
+    if (!fn) return;
+    const ok = await fn();
+    if (!ok) return;
+    setCopiedAction(kind);
+    window.setTimeout(() => {
+      setCopiedAction((prev) => (prev === kind ? null : prev));
+    }, 2000);
   }
 
   const activeStepExceptionCount = activeStep ? getStepExceptionLogs(activeStep).length : 0;
@@ -262,6 +289,112 @@ export function ReplayScrubber({
                 Jump to Failure (
                 {failureTargetLabel ?? `#${steps[firstFailureIndex]?.index ?? ''}`})
               </span>
+            </button>
+          ) : null}
+
+          {latencyAnalysis.slowestSteps.length > 0 && latencyAnalysis.maxStepDurationMs > 0 ? (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setSlowestOpen((prev) => !prev)}
+                aria-expanded={slowestOpen}
+                title="View top slowest steps in this run"
+                className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                  slowestOpen
+                    ? 'border-orange-400 bg-orange-50 text-orange-900 dark:border-orange-700 dark:bg-orange-950/60 dark:text-orange-200'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+                }`}
+              >
+                <Flame className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+                <span>Slowest: {formatDurationMs(latencyAnalysis.maxStepDurationMs)}</span>
+              </button>
+
+              {slowestOpen ? (
+                <div
+                  role="region"
+                  aria-label="Top latency steps"
+                  className="absolute right-0 top-full z-40 mt-1.5 w-80 rounded-xl border border-slate-200 bg-white p-3 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                >
+                  <div className="mb-2 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <span>Top Latency Contributors</span>
+                    <button
+                      type="button"
+                      onClick={() => setSlowestOpen(false)}
+                      className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <ul className="space-y-1.5">
+                    {latencyAnalysis.slowestSteps.map((entry) => (
+                      <li key={`${entry.stepArrayIndex}-${entry.nodeId}`}>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onChangeStepIndex(entry.stepArrayIndex);
+                            setSlowestOpen(false);
+                          }}
+                          className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200/80 bg-slate-50 px-2.5 py-1.5 text-left text-xs transition-colors hover:border-blue-300 hover:bg-blue-50/70 dark:border-slate-800 dark:bg-slate-950/60 dark:hover:border-blue-700 dark:hover:bg-blue-950/40"
+                        >
+                          <span className="min-w-0 truncate font-medium text-slate-900 dark:text-slate-100">
+                            <span className="mr-1 font-mono text-blue-700 dark:text-blue-300">
+                              #{entry.stepNumber}
+                            </span>
+                            {entry.displayName}
+                          </span>
+                          <span className="shrink-0 font-mono text-[11px] font-semibold text-orange-700 dark:text-orange-300">
+                            +{formatDurationMs(entry.durationMs)} ({entry.pctOfTotal}%)
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          {canCompare && onCompareRun ? (
+            <button
+              type="button"
+              onClick={onCompareRun}
+              title="Compare this run side-by-side with another run"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              <GitCompareArrows className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Compare</span>
+            </button>
+          ) : null}
+
+          {onCopyTicketSummary ? (
+            <button
+              type="button"
+              onClick={() => void handleCopyAction('ticket', onCopyTicketSummary)}
+              title="Copy sanitized Markdown incident summary for Slack, Jira, or ServiceNow"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {copiedAction === 'ticket' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              ) : (
+                <ClipboardList className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copiedAction === 'ticket' ? 'Copied Ticket' : 'Copy Ticket'}</span>
+            </button>
+          ) : null}
+
+          {onCopyLink ? (
+            <button
+              type="button"
+              onClick={() => void handleCopyAction('link', onCopyLink)}
+              title="Copy direct shareable URL to this run and step"
+              className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+            >
+              {copiedAction === 'link' ? (
+                <Check className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+              ) : (
+                <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>{copiedAction === 'link' ? 'Link Copied' : 'Copy Link'}</span>
             </button>
           ) : null}
 

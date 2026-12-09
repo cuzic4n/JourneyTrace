@@ -2,17 +2,24 @@ import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth/AuthShell';
 import { LoginForm } from '@/components/auth/LoginForm';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
+import { getPublicOidcConfig } from '@/lib/auth/oidc';
 import { getCurrentSessionUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
 
-export default async function LoginPage() {
-  const [usersExist, sessionUser] = await Promise.all([
+interface LoginPageProps {
+  searchParams?: Promise<{ sso_error?: string }>;
+}
+
+export default async function LoginPage({ searchParams }: LoginPageProps) {
+  const oidc = getPublicOidcConfig();
+  const [usersExist, sessionUser, resolvedParams] = await Promise.all([
     hasAnyUsers(),
     getCurrentSessionUser(),
+    searchParams ?? Promise.resolve<{ sso_error?: string }>({}),
   ]);
 
-  if (!usersExist) {
+  if (!usersExist && !oidc.enabled) {
     redirect('/setup');
   }
 
@@ -26,7 +33,7 @@ export default async function LoginPage() {
       subtitle="Sign in with your team credentials to inspect authentication journeys and traces."
       footer="Self-signup is disabled. Request an invite link from an IAM Engineer for access."
     >
-      <LoginForm />
+      <LoginForm oidc={oidc} initialSsoError={resolvedParams.sso_error ?? null} />
     </AuthShell>
   );
 }

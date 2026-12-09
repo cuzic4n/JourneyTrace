@@ -14,10 +14,16 @@ export interface SafeMfaDevice {
   lastUsedAt: string | null;
 }
 
+export interface UserMembershipItem {
+  id: string;
+  name: string;
+}
+
 export interface UserSnapshot {
   id: string;
   userName: string;
   mail: string | null;
+  displayName?: string | null;
   accountStatus: string | null;
   isLocked: boolean;
   isExpired: boolean;
@@ -25,6 +31,11 @@ export interface UserSnapshot {
   accountExpiresAt: string | null;
   fetchedAt: string;
   devices: SafeMfaDevice[];
+  organizations?: UserMembershipItem[];
+  roles?: UserMembershipItem[];
+  groups?: UserMembershipItem[];
+  profileAttributes?: Record<string, string>;
+  activeSessionCount?: number | null;
 }
 
 export interface ResolvedAicUser {
@@ -133,14 +144,89 @@ function sanitizeMfaDevice(raw: unknown, factor: MfaFactorType): SafeMfaDevice |
   };
 }
 
+const SAFE_PROFILE_ATTRIBUTE_KEYS = [
+  'givenName',
+  'sn',
+  'telephoneNumber',
+  'country',
+  'city',
+  'department',
+  'title',
+  'description',
+] as const;
+
+function extractMemberships(
+  row: Record<string, unknown>,
+  keys: readonly string[],
+): UserMembershipItem[] {
+  const seen = new Set<string>();
+  const items: UserMembershipItem[] = [];
+
+  for (const key of keys) {
+    const raw = row[key];
+    if (!Array.isArray(raw)) continue;
+
+    for (const entry of raw) {
+      let id = '';
+      let name = '';
+
+      if (typeof entry === 'string' && entry.trim()) {
+        const clean = entry.trim();
+        id = clean;
+        const commaPart = clean.split(',')[0] ?? clean;
+        name = commaPart.replace(/^(?:cn|uid|ou)=/i, '').split('/').pop() || clean;
+      } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+        const obj = entry as Record<string, unknown>;
+        const refProps =
+          obj._refProperties &&
+          typeof obj._refProperties === 'object' &&
+          !Array.isArray(obj._refProperties)
+            ? (obj._refProperties as Record<string, unknown>)
+            : null;
+        const ref = pickString(obj, '_ref', '_refResourceId', '_id', 'id');
+        const label =
+          pickString(obj, 'name', 'displayName', 'title', 'cn') ??
+          (refProps ? pickString(refProps, 'name', 'displayName', 'title') : null) ??
+          (ref ? ref.split('/').pop() ?? ref : null);
+        id = ref ?? label ?? '';
+        name = label ?? id;
+      }
+
+      if (!id || seen.has(id)) continue;
+      seen.add(id);
+      items.push({ id, name });
+    }
+  }
+
+  return items;
+}
+
+function extractSafeProfileAttributes(
+  row: Record<string, unknown>,
+): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  for (const key of SAFE_PROFILE_ATTRIBUTE_KEYS) {
+    const val = row[key];
+    if (typeof val === 'string' && val.trim().length > 0) {
+      attrs[key] = val.trim().slice(0, 200);
+    }
+  }
+  return attrs;
+}
+
 function parseIdmUserSummary(
   row: Record<string, unknown>,
   usernameAttribute: string,
   emailAttribute: string,
-): Omit<UserSnapshot, 'fetchedAt' | 'devices'> {
+): Omit<UserSnapshot, 'fetchedAt' | 'devices' | 'activeSessionCount'> {
   const id = pickString(row, '_id', 'id') ?? '';
   const userName = pickString(row, usernameAttribute, 'userName') ?? id;
   const mail = pickString(row, emailAttribute, 'mail');
+  const givenName = pickString(row, 'givenName');
+  const sn = pickString(row, 'sn');
+  const combinedName = [givenName, sn].filter(Boolean).join(' ').trim();
+  const displayName =
+    pickString(row, 'cn', 'displayName') ?? (combinedName || null);
   const accountStatus = pickString(row, 'accountStatus');
 
   const lockoutUntil =
@@ -167,16 +253,64 @@ function parseIdmUserSummary(
     row.passwordExpired === true ||
     (Number.isFinite(parsedExpiryMs) && parsedExpiryMs <= Date.now());
 
+  const organizations = extractMemberships(row, [
+    'memberOfOrg',
+    'memberOfOrgIDs',
+    'effectiveOrganizations',
+    'orgs',
+  ]);
+  const roles = extractMemberships(row, ['effectiveRoles', 'roles', 'authzRoles']);
+  const groups = extractMemberships(row, ['effectiveGroups', 'memberOf', 'groups']);
+  const profileAttributes = extractSafeProfileAttributes(row);
+
   return {
     id,
     userName,
     mail,
+    ...(displayName ? { displayName } : {}),
     accountStatus,
     isLocked,
     isExpired,
     lockoutUntil: lockoutUntil ?? null,
     accountExpiresAt,
+    ...(organizations.length > 0 ? { organizations } : {}),
+    ...(roles.length > 0 ? { roles } : {}),
+    ...(groups.length > 0 ? { groups } : {}),
+    ...(Object.keys(profileAttributes).length > 0 ? { profileAttributes } : {}),
   };
+}
+
+async function fetchActiveSessionCount(
+  tenant: TenantWithSecrets,
+  token: string,
+  lookupId: string,
+): Promise<number | null> {
+  try {
+    const realm = assertSafePathSegment(
+      tenant.realm?.trim() || 'alpha',
+      'Tenant realm',
+      'INVALID_REALM',
+    );
+    const safeLookupId = assertSafePathSegment(lookupId, 'User ID', 'INVALID_USER_ID');
+    const path = `${amRealmBasePath(realm)}/users/${encodeURIComponent(safeLookupId)}/sessions?_queryFilter=true`;
+    const res = await aicFetch(tenant, path, {
+      method: 'GET',
+      headers: {
+        authorization: `Bearer ${token}`,
+        'accept-api-version': 'resource=2.0, protocol=1.0',
+      },
+    });
+    const payload = (await res.json()) as { result?: unknown[]; resultCount?: number };
+    if (Array.isArray(payload.result)) {
+      return payload.result.length;
+    }
+    if (typeof payload.resultCount === 'number' && Number.isFinite(payload.resultCount)) {
+      return payload.resultCount;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 async function fetch2faFactorDevices(
@@ -337,6 +471,7 @@ export async function getUserSnapshot(
   }
 
   let factorResults: Array<{ notFound: boolean; devices: SafeMfaDevice[] }> = [];
+  let recognizedAmLookupId: string | null = null;
   for (const lookupId of candidateLookupIds) {
     factorResults = await Promise.all(
       MFA_FACTORS.map((factor) => fetch2faFactorDevices(tenant, token, lookupId, factor)),
@@ -344,9 +479,14 @@ export async function getUserSnapshot(
     // Stop once AM recognizes the candidate user path (even if 0 devices are enrolled);
     // keep trying remaining IDM identifiers only when all 4 factor paths returned 404.
     if (!factorResults.every((result) => result.notFound)) {
+      recognizedAmLookupId = lookupId;
       break;
     }
   }
+
+  const activeSessionCount = recognizedAmLookupId
+    ? await fetchActiveSessionCount(tenant, token, recognizedAmLookupId)
+    : null;
 
   const devices = factorResults.flatMap((result) => result.devices);
 
@@ -354,5 +494,6 @@ export async function getUserSnapshot(
     ...profile,
     fetchedAt: new Date().toISOString(),
     devices,
+    ...(activeSessionCount !== null ? { activeSessionCount } : {}),
   };
 }

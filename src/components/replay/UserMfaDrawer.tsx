@@ -30,6 +30,7 @@ interface UserMfaDrawerProps {
   open: boolean;
   tenantId: string;
   tenantName: string;
+  tenantRealm?: string | null;
   isDemo: boolean;
   initialUserId?: string | null;
   trace?: JourneyTrace | null;
@@ -220,7 +221,7 @@ export function UserMfaSnapshotView({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              {snapshot.userName}
+              {snapshot.displayName ? `${snapshot.displayName} (${snapshot.userName})` : snapshot.userName}
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-400">
               {snapshot.mail ?? 'No email attribute'} •{' '}
@@ -280,6 +281,99 @@ export function UserMfaSnapshotView({
           </div>
         </dl>
       </section>
+
+      {/* Directory Context (Read-Only) */}
+      {(snapshot.organizations && snapshot.organizations.length > 0) ||
+      (snapshot.roles && snapshot.roles.length > 0) ||
+      (snapshot.groups && snapshot.groups.length > 0) ||
+      (snapshot.profileAttributes && Object.keys(snapshot.profileAttributes).length > 0) ||
+      (snapshot.activeSessionCount !== null && snapshot.activeSessionCount !== undefined) ? (
+        <section
+          aria-label="Directory context"
+          className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4 dark:border-slate-800 dark:bg-slate-950/50"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+              Directory Context (Read-Only)
+            </h2>
+            {typeof snapshot.activeSessionCount === 'number' ? (
+              <span className="inline-flex items-center gap-1 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800 dark:border-blue-900/70 dark:bg-blue-950/60 dark:text-blue-200">
+                Active AM Sessions: {snapshot.activeSessionCount}
+              </span>
+            ) : null}
+          </div>
+
+          {snapshot.organizations && snapshot.organizations.length > 0 ? (
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Organizations ({snapshot.organizations.length})
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {snapshot.organizations.map((org) => (
+                  <span
+                    key={org.id}
+                    title={org.id}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {org.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {snapshot.roles && snapshot.roles.length > 0 ? (
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Roles ({snapshot.roles.length})
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {snapshot.roles.map((role) => (
+                  <span
+                    key={role.id}
+                    title={role.id}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {role.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {snapshot.groups && snapshot.groups.length > 0 ? (
+            <div>
+              <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                Groups ({snapshot.groups.length})
+              </div>
+              <div className="mt-1 flex flex-wrap gap-1.5">
+                {snapshot.groups.map((grp) => (
+                  <span
+                    key={grp.id}
+                    title={grp.id}
+                    className="rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                  >
+                    {grp.name}
+                  </span>
+                ))}
+              </div>
+            </div>
+          ) : null}
+
+          {snapshot.profileAttributes && Object.keys(snapshot.profileAttributes).length > 0 ? (
+            <dl className="grid grid-cols-2 gap-2.5 border-t border-slate-200 pt-2.5 text-xs sm:grid-cols-3 dark:border-slate-800">
+              {Object.entries(snapshot.profileAttributes).map(([attrKey, attrVal]) => (
+                <div key={attrKey}>
+                  <dt className="text-[11px] text-slate-500 dark:text-slate-400">{attrKey}</dt>
+                  <dd className="truncate font-medium text-slate-800 dark:text-slate-200" title={attrVal}>
+                    {attrVal}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          ) : null}
+        </section>
+      ) : null}
 
       {/* Different user guard notice */}
       {correlation.mismatchReason === 'different_user' ? (
@@ -497,6 +591,7 @@ export function UserMfaDrawer({
   open,
   tenantId,
   tenantName,
+  tenantRealm,
   isDemo,
   initialUserId,
   trace = null,
@@ -531,8 +626,11 @@ export function UserMfaDrawer({
       setLoading(true);
       setError(null);
       try {
+        const realmQuery = tenantRealm?.trim()
+          ? `?realm=${encodeURIComponent(tenantRealm.trim())}`
+          : '';
         const res = await fetch(
-          `/api/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(cleanId)}/snapshot`,
+          `/api/tenants/${encodeURIComponent(tenantId)}/users/${encodeURIComponent(cleanId)}/snapshot${realmQuery}`,
         );
         const data = (await res.json().catch(() => ({}))) as {
           snapshot?: UserSnapshot;
@@ -567,7 +665,7 @@ export function UserMfaDrawer({
         }
       }
     },
-    [tenantId, onTenantAsleep],
+    [tenantId, tenantRealm, onTenantAsleep],
   );
 
   // Sync native <dialog> top-layer modal open/close state and trigger deferred initial lookup

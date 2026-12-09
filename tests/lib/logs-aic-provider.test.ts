@@ -16,11 +16,13 @@ vi.mock('node:dns/promises', () => ({
 import { clearAccessTokenCache } from '@/lib/aic/auth';
 import { AicTenantAsleepError } from '@/lib/aic/errors';
 import { HttpRequestError } from '@/lib/auth/rbac';
+import { FixtureLogProvider } from '@/lib/fixtures/fixture-provider';
 import {
   AicLogProvider,
   buildNewestFirstDiscoveryChunks,
   MAX_LOG_PAGES,
 } from '@/lib/logs/aic-provider';
+import { withTenantRealm } from '@/lib/tenants/repository';
 
 async function makeTenant(overrides?: Partial<TenantWithSecrets>): Promise<TenantWithSecrets> {
   const { privateKey } = await generateKeyPair('RS256', { extractable: true });
@@ -882,5 +884,106 @@ describe('AicLogProvider (two-pass /monitoring/logs correlation & safety caps)',
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]?.beginTime).toBe('2026-12-08T21:00:00.000Z');
     expect(limitedRuns.map((r) => r.trackingId)).toEqual(['trk-latest']);
+  });
+
+  it('supports errorText full-text debug log search in AicLogProvider, FixtureLogProvider, and withTenantRealm adaptation', async () => {
+    const tenant = await makeTenant({
+      realm: 'alpha',
+      managedUserObject: 'alpha_user',
+    });
+
+    const adaptedDefault = withTenantRealm(tenant, 'bravo');
+    expect(adaptedDefault.realm).toBe('bravo');
+    expect(adaptedDefault.managedUserObject).toBe('bravo_user');
+
+    const customObjTenant = await makeTenant({
+      realm: 'alpha',
+      managedUserObject: 'custom_employees',
+    });
+    const adaptedCustom = withTenantRealm(customObjTenant, 'bravo');
+    expect(adaptedCustom.realm).toBe('bravo');
+    expect(adaptedCustom.managedUserObject).toBe('custom_employees');
+
+    const seenQueries: Array<{ source: string | null; filter: string | null }> = [];
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/monitoring/logs') {
+        const source = parsed.searchParams.get('source');
+        const filter = parsed.searchParams.get('_queryFilter');
+        seenQueries.push({ source, filter });
+        if (source === 'am-everything') {
+          return new Response(
+            JSON.stringify({
+              result: [
+                {
+                  timestamp: '2026-12-08T21:15:00.000Z',
+                  source: 'am-everything',
+                  payload: {
+                    transactionId: 'tx-err-100/0',
+                    message: 'Script threw TypeError: null reference',
+                  },
+                },
+                {
+                  timestamp: '2026-12-08T21:15:01.000Z',
+                  source: 'am-everything',
+                  payload: {
+                    transactionId: 'tx-err-100/1',
+                    message: 'Duplicate sub-tx TypeError',
+                  },
+                },
+              ],
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(
+          JSON.stringify({
+            result: [
+              {
+                timestamp: '2026-12-08T21:15:02.000Z',
+                source: 'am-authentication',
+                payload: {
+                  eventName: 'AM-TREE-LOGIN-COMPLETED',
+                  transactionId: 'tx-err-100/0',
+                  trackingIds: ['trk-err-100'],
+                  principal: 'alice@example.com',
+                  result: 'FAILED',
+                  entries: [{ info: { treeName: 'OrgLogin_EmailDomain' } }],
+                },
+              },
+            ],
+          }),
+          { status: 200 },
+        );
+      }
+      return new Response('Unexpected endpoint', { status: 404 });
+    }) as typeof fetch;
+
+    const provider = new AicLogProvider(tenant);
+    const errorRuns = await provider.searchRuns({
+      query: '',
+      errorText: 'TypeError',
+      beginTime: '2026-12-08T21:00:00.000Z',
+      endTime: '2026-12-08T22:00:00.000Z',
+    });
+
+    expect(errorRuns.map((r) => r.trackingId)).toEqual(['trk-err-100']);
+    expect(seenQueries[0]).toEqual({
+      source: 'am-everything',
+      filter:
+        '(/payload/message co "TypeError" or /payload/exception co "TypeError" or /payload/logger co "TypeError")',
+    });
+    expect(seenQueries[1]).toEqual({
+      source: 'am-authentication',
+      filter: '/payload/transactionId sw "tx-err-100"',
+    });
+
+    // FixtureLogProvider also supports errorText search across demo debug events
+    const demoProvider = new FixtureLogProvider();
+    const demoMatches = await demoProvider.searchRuns({
+      query: '',
+      errorText: 'trustScore',
+    });
+    expect(demoMatches.map((r) => r.trackingId)).toEqual(['trk-demo-script-fail-001']);
   });
 });

@@ -449,4 +449,77 @@ describe('AIC user resolution & MFA snapshot (Review Focus #3)', () => {
     expect(called2faPathsCase2.some((p) => p.includes('/users/alice/'))).toBe(true);
     expect(called2faPathsCase2.some((p) => p.includes('/users/uuid-999/'))).toBe(true);
   });
+
+  it('extracts directory context (orgs, roles, groups, safe profile attributes, session count) and handles 403/404 sessions gracefully', async () => {
+    const tenant = await makeTenantWithKey();
+    let sessionsStatus = 200;
+
+    globalThis.fetch = vi.fn().mockImplementation(async (url: string) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === '/am/oauth2/access_token') {
+        return new Response(JSON.stringify({ access_token: 'sa-tok', expires_in: 600 }), {
+          status: 200,
+        });
+      }
+      if (parsed.pathname === '/openidm/managed/alpha_user/usr-ctx-1') {
+        return new Response(
+          JSON.stringify({
+            _id: 'usr-ctx-1',
+            userName: 'jdoe',
+            mail: 'jdoe@example.com',
+            givenName: 'Jane',
+            sn: 'Doe',
+            department: 'Identity Platform',
+            title: 'Principal Engineer',
+            password: 'SHOULD_NEVER_APPEAR',
+            kbaInfo: [{ secret: 'x' }],
+            accountStatus: 'active',
+            memberOfOrg: [
+              { _ref: 'managed/alpha_organization/org-1', _refProperties: { name: 'Hertz Corp' } },
+            ],
+            effectiveRoles: [{ _ref: 'managed/alpha_role/role-eng', name: 'IAM Admin' }],
+            effectiveGroups: ['cn=MFA-Admins,ou=groups,dc=example,dc=com'],
+          }),
+          { status: 200 },
+        );
+      }
+      if (parsed.pathname.includes('/devices/2fa/')) {
+        return new Response(JSON.stringify({ result: [] }), { status: 200 });
+      }
+      if (parsed.pathname.endsWith('/sessions')) {
+        if (sessionsStatus !== 200) {
+          return new Response('Forbidden', { status: sessionsStatus });
+        }
+        return new Response(JSON.stringify({ result: [{ id: 's1' }, { id: 's2' }] }), {
+          status: 200,
+        });
+      }
+      return new Response('Not found', { status: 404 });
+    }) as typeof fetch;
+
+    const withSessions = await getUserSnapshot(tenant, 'usr-ctx-1');
+    expect(withSessions.displayName).toBe('Jane Doe');
+    expect(withSessions.organizations).toEqual([
+      { id: 'managed/alpha_organization/org-1', name: 'Hertz Corp' },
+    ]);
+    expect(withSessions.roles).toEqual([
+      { id: 'managed/alpha_role/role-eng', name: 'IAM Admin' },
+    ]);
+    expect(withSessions.groups).toEqual([
+      { id: 'cn=MFA-Admins,ou=groups,dc=example,dc=com', name: 'MFA-Admins' },
+    ]);
+    expect(withSessions.profileAttributes).toEqual({
+      givenName: 'Jane',
+      sn: 'Doe',
+      department: 'Identity Platform',
+      title: 'Principal Engineer',
+    });
+    expect(JSON.stringify(withSessions)).not.toContain('SHOULD_NEVER_APPEAR');
+    expect(withSessions.activeSessionCount).toBe(2);
+
+    // Falls back cleanly when /sessions returns 403
+    sessionsStatus = 403;
+    const withoutSessions = await getUserSnapshot(tenant, 'usr-ctx-1');
+    expect(withoutSessions.activeSessionCount).toBeUndefined();
+  });
 });
