@@ -65,24 +65,49 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 
 ## Quickstart with Docker Compose (Mac & Linux)
 
-The container images (`node:24-alpine` and `postgres:16-alpine`) support both **macOS Apple Silicon (`linux/arm64`)** and **Linux (`linux/amd64`)**.
+The container images (`cuzic4n/journeytrace`, `node:24-alpine`, and `postgres:16-alpine`) support both **macOS Apple Silicon (`linux/arm64`)** and **Linux (`linux/amd64`)**.
 
-### 1. Configure Environment Variables
+### Option A — Run from Docker Hub (Fastest, No Clone Required)
 
-Copy `.env.example` to `.env` and populate your secrets:
-
-```bash
-cp .env.example .env
-```
-
-Generate 32-byte hex keys for `TENANT_ENCRYPTION_KEY` and `SESSION_SECRET`:
+Download the prebuilt Compose file and sample env into a fresh folder, generate your two 32-byte keys, and start:
 
 ```bash
-# Run twice and paste each value into .env
+mkdir journeytrace && cd journeytrace
+curl -fsSLO https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/docker-compose.prebuilt.yml
+curl -fsSL https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/.env.example -o .env
+
+# Generate two 32-byte hex keys and paste them into .env for TENANT_ENCRYPTION_KEY and SESSION_SECRET
+# (optionally add GOOGLE_GENERATIVE_AI_API_KEY / OPENAI_API_KEY / ANTHROPIC_API_KEY for the AI Debugger)
 openssl rand -hex 32
+openssl rand -hex 32
+
+docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
-Environment variables:
+*(Or pull the multi-arch image standalone with `docker pull cuzic4n/journeytrace:latest`.)*
+
+### Option B — Build Locally from Source
+
+```bash
+git clone https://github.com/cuzic4n/JourneyTrace.git && cd JourneyTrace
+cp .env.example .env
+# Populate TENANT_ENCRYPTION_KEY and SESSION_SECRET (openssl rand -hex 32 twice)
+docker compose up -d --build
+```
+
+### Verify Health & Open App
+
+```bash
+curl -sf http://localhost:3000/api/health
+# {"ok":true,"db":"connected"}
+
+curl -sf http://localhost:3000/api/auth/me
+# {"authenticated":false,"needsBootstrap":true,"user":null}
+```
+
+Open **http://localhost:3000** in your browser.
+
+### Environment Variables Reference
 
 | Variable | Required | Description |
 | --- | --- | --- |
@@ -105,37 +130,6 @@ Environment variables:
 | `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support`. |
 | `OIDC_DEFAULT_ROLE` | No | Fallback role when no mapped group matches: `tier2_support` (default), `iam_engineer`, or `deny`. |
 | `OIDC_PROVIDER_LABEL` | No | Custom SSO button label on `/login` (default: `Single Sign-On (OIDC)`). |
-
-### 2. Start with Prebuilt Docker Hub Image (Fastest) or Build from Source
-
-Option A — Run straight from Docker Hub (`linux/amd64` + `linux/arm64`) without cloning or building:
-
-```bash
-curl -fsSLO https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/docker-compose.prebuilt.yml
-curl -fsSL https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/.env.example -o .env
-# Populate TENANT_ENCRYPTION_KEY and SESSION_SECRET in .env (openssl rand -hex 32)
-docker compose -f docker-compose.prebuilt.yml up -d
-```
-
-*(Or pull the image standalone with `docker pull cuzic4n/journeytrace:latest`.)*
-
-Option B — Build locally from a cloned repo:
-
-```bash
-docker compose up -d --build
-```
-
-Verify the database migration and server health:
-
-```bash
-curl -sf http://localhost:3000/api/health
-# {"ok":true,"db":"connected"}
-
-curl -sf http://localhost:3000/api/auth/me
-# {"authenticated":false,"needsBootstrap":true,"user":null}
-```
-
-Open **http://localhost:3000** in your browser.
 
 ---
 
