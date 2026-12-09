@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -72,6 +72,7 @@ export function ReplayScrubber({
   onCompareRun,
   canCompare = false,
 }: ReplayScrubberProps) {
+  const showAllTooltipId = useId();
   const [playback, setPlayback] = useState<{ trackingId: string; playing: boolean }>({
     trackingId: '',
     playing: false,
@@ -398,19 +399,31 @@ export function ReplayScrubber({
             </button>
           ) : null}
 
-          <button
-            type="button"
-            onClick={handleFullTrace}
-            aria-pressed={activeStepIndex === null}
-            className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-              activeStepIndex === null
-                ? 'border-blue-600 bg-blue-600 text-white'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
-            }`}
-          >
-            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
-            <span>Full Path</span>
-          </button>
+          <div className="group relative">
+            <button
+              type="button"
+              onClick={handleFullTrace}
+              aria-pressed={activeStepIndex === null}
+              aria-describedby={showAllTooltipId}
+              className={`inline-flex min-h-8 items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                activeStepIndex === null
+                  ? 'border-blue-600 bg-blue-600 text-white'
+                  : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700'
+              }`}
+            >
+              <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Show All Steps</span>
+            </button>
+            <div
+              id={showAllTooltipId}
+              role="tooltip"
+              className="pointer-events-none absolute right-0 top-full z-30 mt-2 w-64 rounded-lg border border-slate-700/80 bg-slate-900 px-3 py-2 text-left text-[11px] font-normal leading-relaxed text-slate-100 opacity-0 shadow-lg transition-opacity duration-150 group-hover:opacity-100 group-focus-within:opacity-100 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-100"
+            >
+              {activeStepIndex === null
+                ? `Showing all ${totalSteps} executed steps on the canvas at once. Use Play, Prev/Next, or the slider below to replay step-by-step.`
+                : `Exit step-by-step replay and highlight all ${totalSteps} executed steps on the canvas at once.`}
+            </div>
+          </div>
         </div>
       </div>
 

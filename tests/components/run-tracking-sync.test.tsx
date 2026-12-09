@@ -113,4 +113,62 @@ describe('run tracking ID sync UI', () => {
     expect(html).toContain('75ad9e9e-4040-4c6f-a3be-c7d6f53fb9c8-');
     expect(html).toContain('>376038</strong>');
   });
+
+  it('renders Show All Steps toggle with state-aware hover tooltip copy', () => {
+    const trace: JourneyTrace = {
+      redactedForRole: 'iam_engineer',
+      run: RUN_A,
+      steps: [
+        {
+          index: 1,
+          nodeId: 'n1',
+          displayName: 'Start Node',
+          nodeType: 'ScriptedDecisionNode',
+          nodeOutcome: 'true',
+          timestamp: '2026-12-08T21:20:45.100Z',
+          transactionId: 'tx-a',
+          isFailure: false,
+          durationFromPrevMs: 100,
+          loopCount: 1,
+          debugLogs: [],
+        },
+        {
+          index: 2,
+          nodeId: 'n2',
+          displayName: 'End Node',
+          nodeType: 'Success',
+          nodeOutcome: 'SUCCESS',
+          timestamp: '2026-12-08T21:20:45.200Z',
+          transactionId: 'tx-a',
+          isFailure: false,
+          durationFromPrevMs: 100,
+          loopCount: 1,
+          debugLogs: [],
+        },
+      ],
+    };
+
+    const fullHtml = renderToStaticMarkup(
+      <ReplayScrubber
+        trace={trace}
+        activeStepIndex={null}
+        onChangeStepIndex={vi.fn()}
+      />,
+    );
+    expect(fullHtml).toContain('Show All Steps');
+    expect(fullHtml).toContain('role="tooltip"');
+    expect(fullHtml).toContain('Showing all 2 executed steps on the canvas at once.');
+
+    const stepHtml = renderToStaticMarkup(
+      <ReplayScrubber
+        trace={trace}
+        activeStepIndex={0}
+        onChangeStepIndex={vi.fn()}
+      />,
+    );
+    expect(stepHtml).toContain('Show All Steps');
+    expect(stepHtml).toContain(
+      'Exit step-by-step replay and highlight all 2 executed steps on the canvas at once.',
+    );
+  });
 });
