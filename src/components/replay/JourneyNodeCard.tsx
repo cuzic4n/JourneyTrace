@@ -165,7 +165,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
 
     return (
       <div
-        className={`relative flex min-w-[132px] cursor-grab items-center justify-center gap-2 rounded-full border-2 px-4 py-2 text-xs font-semibold transition-all active:cursor-grabbing ${pillStyle} ${
+        className={`relative flex min-w-[132px] cursor-grab items-center justify-center gap-2 rounded-full border-2 px-4 py-2 text-xs font-semibold transition-[border-color,box-shadow,background-color] active:cursor-grabbing ${pillStyle} ${
           selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
         }`}
       >
@@ -221,7 +221,7 @@ export const JourneyNodeCard = memo(function JourneyNodeCard({
 
   return (
     <div
-      className={`relative w-[252px] cursor-grab rounded-xl border-2 p-3 text-left transition-all active:cursor-grabbing ${containerClass} ${heatmapAccentClass} ${
+      className={`relative w-[252px] cursor-grab rounded-xl border-2 p-3 text-left transition-[border-color,box-shadow,background-color] active:cursor-grabbing ${containerClass} ${heatmapAccentClass} ${
         selected ? 'outline-2 outline-offset-2 outline-blue-500' : ''
       }`}
     >

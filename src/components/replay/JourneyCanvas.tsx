@@ -2,7 +2,7 @@
 
 import '@xyflow/react/dist/style.css';
 
-import { memo, useCallback, useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import Link from 'next/link';
 import {
   Background,
@@ -16,6 +16,7 @@ import {
   type EdgeProps,
   type EdgeTypes,
   type NodeTypes,
+  type OnNodeDrag,
   type OnNodesChange,
 } from '@xyflow/react';
 import {
@@ -49,6 +50,14 @@ import {
   computeReadableNodePositions,
   formatOutcomeLabel,
 } from '@/lib/graph/layout';
+import {
+  mergeLivePositions,
+  mergeNodeDimensions,
+  mergeSettledPositions,
+  updateDraggingNodeIds,
+  type NodeDimensionsMap,
+  type NodePositionMap,
+} from '@/lib/graph/canvas-drag';
 import { getStepExceptionLogs, isExceptionDebugLog } from '@/lib/logs/exceptions';
 import { analyzeTraceLatency } from '@/lib/replay/latency';
 import { splitTrackingId } from '@/lib/replay/tracking-id';
@@ -599,8 +608,13 @@ export function JourneyCanvas({
     path: [],
   });
   const [userPositionsByTree, setUserPositionsByTree] = useState<
-    Record<string, Record<string, { x: number; y: number }>>
+    Record<string, NodePositionMap>
   >({});
+  const [settledPositionsByTree, setSettledPositionsByTree] = useState<
+    Record<string, NodePositionMap>
+  >({});
+  const [measuredByTree, setMeasuredByTree] = useState<Record<string, NodeDimensionsMap>>({});
+  const [draggingNodeIds, setDraggingNodeIds] = useState<Record<string, true>>({});
   const [heatmapEnabled, setHeatmapEnabled] = useState(false);
 
   const activeSubPath = useMemo(() => {
@@ -628,18 +642,17 @@ export function JourneyCanvas({
 
   const treeKey = currentBundle ? `${currentBundle.treeName}:${currentBundle.rev}` : '';
 
-  const { nodes, edges } = useMemo(() => {
+  const baseGraph = useMemo(() => {
     if (!currentBundle) {
-      return { nodes: [] as JourneyFlowNode[], edges: [] as JourneyFlowEdge[] };
+      return { baseNodes: [] as JourneyFlowNode[], baseEdges: [] as JourneyFlowEdge[] };
     }
     const built = buildReactFlowGraph(currentBundle, trace, activeStepIndex, {
       rootBundle: journey,
     });
     const latencyAnalysis = heatmapEnabled ? analyzeTraceLatency(trace) : null;
     const basePositions = computeReadableNodePositions(built.nodes);
-    const customPositions = treeKey ? userPositionsByTree[treeKey] ?? {} : {};
 
-    const positionedNodes = built.nodes.map((n) => {
+    const baseNodes = built.nodes.map((n) => {
       const nodeDuration = latencyAnalysis?.nodeMaxDurationMs[n.id];
       const latencyTier = latencyAnalysis?.nodeLatencyTier[n.id];
       const latencyPct =
@@ -659,37 +672,59 @@ export function JourneyCanvas({
               latencyPct,
             }
           : n.data,
-        position: customPositions[n.id] ?? basePositions.get(n.id) ?? n.position,
-        selected: n.id === selectedNodeId,
-        zIndex: n.id === selectedNodeId ? 15 : 10,
+        position: basePositions.get(n.id) ?? n.position,
       };
     });
 
-    const routedEdges = built.edges.map((e) => {
+    return {
+      baseNodes,
+      baseEdges: built.edges,
+    };
+  }, [currentBundle, journey, trace, activeStepIndex, heatmapEnabled]);
+
+  const edges = useMemo(() => {
+    if (baseGraph.baseEdges.length === 0) {
+      return [] as JourneyFlowEdge[];
+    }
+    const settledPositions = treeKey ? (settledPositionsByTree[treeKey] ?? {}) : {};
+    const settledNodes = baseGraph.baseNodes.map((n) => {
+      const pos = settledPositions[n.id];
+      return pos ? { ...n, position: pos } : n;
+    });
+
+    return baseGraph.baseEdges.map((e) => {
       if (e.data?.isSelfLoop || (e.data?.parallelTotal ?? 1) > 1) {
         return e;
       }
-      const avoidanceOffset = computeEdgeAvoidanceOffset(e.source, e.target, positionedNodes);
+      const avoidanceOffset = computeEdgeAvoidanceOffset(e.source, e.target, settledNodes);
       return {
         ...e,
         data: e.data ? { ...e.data, avoidanceOffset } : undefined,
       };
     });
+  }, [baseGraph, settledPositionsByTree, treeKey]);
 
-    return {
-      nodes: positionedNodes,
-      edges: routedEdges,
-    };
-  }, [
-    currentBundle,
-    journey,
-    trace,
-    activeStepIndex,
-    selectedNodeId,
-    treeKey,
-    userPositionsByTree,
-    heatmapEnabled,
-  ]);
+  const nodes = useMemo(() => {
+    if (baseGraph.baseNodes.length === 0) {
+      return [] as JourneyFlowNode[];
+    }
+    const customPositions = treeKey ? (userPositionsByTree[treeKey] ?? {}) : {};
+    const customMeasured = treeKey ? (measuredByTree[treeKey] ?? {}) : {};
+
+    return baseGraph.baseNodes.map((n) => {
+      const measured = customMeasured[n.id];
+      const isDragging = Boolean(draggingNodeIds[n.id]);
+      const isSelected = n.id === selectedNodeId;
+      return {
+        ...n,
+        position: customPositions[n.id] ?? n.position,
+        ...(measured ? { measured } : {}),
+        dragging: isDragging,
+        selected: isSelected,
+        zIndex: isDragging ? 25 : isSelected ? 15 : 10,
+      };
+    });
+  }, [baseGraph, userPositionsByTree, measuredByTree, draggingNodeIds, selectedNodeId, treeKey]);
 
   const hasCustomPositions = Boolean(
     treeKey &&
@@ -700,23 +735,64 @@ export function JourneyCanvas({
   const handleNodesChange: OnNodesChange<JourneyFlowNode> = useCallback(
     (changes) => {
       if (!treeKey) return;
-      const positionChanges = changes
-        .getByType('position')
-        .filter((change) => Boolean(change.position));
+
+      const dimensionChanges = changes.getByType('dimensions');
+      if (dimensionChanges.length > 0) {
+        setMeasuredByTree((prev) => {
+          const currentMap = prev[treeKey] ?? {};
+          const nextMap = mergeNodeDimensions(currentMap, dimensionChanges);
+          if (nextMap === currentMap) return prev;
+          return { ...prev, [treeKey]: nextMap };
+        });
+      }
+
+      const positionChanges = changes.getByType('position');
       if (positionChanges.length === 0) return;
 
       setUserPositionsByTree((prev) => {
-        const currentTreePositions = { ...(prev[treeKey] ?? {}) };
-        for (const change of positionChanges) {
-          if (change.position) {
-            currentTreePositions[change.id] = change.position;
-          }
-        }
-        return {
-          ...prev,
-          [treeKey]: currentTreePositions,
-        };
+        const currentMap = prev[treeKey] ?? {};
+        const nextMap = mergeLivePositions(currentMap, positionChanges);
+        if (nextMap === currentMap) return prev;
+        return { ...prev, [treeKey]: nextMap };
       });
+
+      setDraggingNodeIds((prev) => updateDraggingNodeIds(prev, positionChanges));
+
+      setSettledPositionsByTree((prev) => {
+        const currentMap = prev[treeKey] ?? {};
+        const nextMap = mergeSettledPositions(currentMap, positionChanges);
+        if (nextMap === currentMap) return prev;
+        return { ...prev, [treeKey]: nextMap };
+      });
+    },
+    [treeKey],
+  );
+
+  const handleNodeDragStop: OnNodeDrag<JourneyFlowNode> = useCallback(
+    (_event, draggedNode, draggedNodes) => {
+      if (!treeKey) return;
+      const targetNodes = draggedNodes.length > 0 ? draggedNodes : [draggedNode];
+      const settledChanges = targetNodes.map((n) => ({
+        id: n.id,
+        position: n.position,
+        dragging: false,
+      }));
+
+      setUserPositionsByTree((prev) => {
+        const currentMap = prev[treeKey] ?? {};
+        const nextMap = mergeLivePositions(currentMap, settledChanges);
+        if (nextMap === currentMap) return prev;
+        return { ...prev, [treeKey]: nextMap };
+      });
+
+      setSettledPositionsByTree((prev) => {
+        const currentMap = prev[treeKey] ?? {};
+        const nextMap = mergeSettledPositions(currentMap, settledChanges);
+        if (nextMap === currentMap) return prev;
+        return { ...prev, [treeKey]: nextMap };
+      });
+
+      setDraggingNodeIds((prev) => updateDraggingNodeIds(prev, settledChanges));
     },
     [treeKey],
   );
@@ -729,20 +805,38 @@ export function JourneyCanvas({
       delete next[treeKey];
       return next;
     });
+    setSettledPositionsByTree((prev) => {
+      if (!(treeKey in prev)) return prev;
+      const next = { ...prev };
+      delete next[treeKey];
+      return next;
+    });
+    setDraggingNodeIds({});
   }, [treeKey]);
 
-  function handleOpenInnerTree(treeName: string) {
-    if (!journey || !currentBundle?.nestedTrees?.[treeName]) {
-      return;
-    }
-    const nextBundle = currentBundle.nestedTrees[treeName];
-    const nextPath = [...activeSubPath, treeName];
-    if (subTreePath === undefined) {
-      setStackState({ rootKey: journey.treeName, path: nextPath });
-    }
-    onSubTreePathChange?.(nextPath, nextBundle);
-    onActiveBundleChange?.(nextBundle);
-  }
+  const handleOpenInnerTree = useCallback(
+    (treeName: string) => {
+      if (!journey || !currentBundle?.nestedTrees?.[treeName]) {
+        return;
+      }
+      const nextBundle = currentBundle.nestedTrees[treeName];
+      const nextPath = [...activeSubPath, treeName];
+      if (subTreePath === undefined) {
+        setStackState({ rootKey: journey.treeName, path: nextPath });
+      }
+      onSubTreePathChange?.(nextPath, nextBundle);
+      onActiveBundleChange?.(nextBundle);
+    },
+    [journey, currentBundle, activeSubPath, subTreePath, onSubTreePathChange, onActiveBundleChange],
+  );
+
+  const handleNodeClick = useCallback(
+    (_event: ReactMouseEvent, node: JourneyFlowNode) => {
+      if (!currentBundle) return;
+      onSelectNode(node.id, currentBundle);
+    },
+    [currentBundle, onSelectNode],
+  );
 
   function handleNavigateBreadcrumb(depthIndex: number) {
     if (!journey) return;
@@ -1129,11 +1223,12 @@ export function JourneyCanvas({
               nodesConnectable={false}
               elementsSelectable={true}
               onNodesChange={handleNodesChange}
+              onNodeDragStop={handleNodeDragStop}
               fitView={true}
               fitViewOptions={FIT_VIEW_OPTIONS}
               minZoom={0.2}
               maxZoom={2}
-              onNodeClick={(_event, node) => onSelectNode(node.id, currentBundle)}
+              onNodeClick={handleNodeClick}
               proOptions={{ hideAttribution: false }}
             >
               <Background gap={20} size={1} color="#94a3b8" className="opacity-35" />
