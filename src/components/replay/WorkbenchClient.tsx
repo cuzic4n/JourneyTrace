@@ -15,11 +15,11 @@ import {
   PanelLeftOpen,
   ScrollText,
   Server,
-  ShieldCheck,
   UserCheck,
   Users,
   X,
 } from 'lucide-react';
+import { JourneyTraceLogo } from '@/components/JourneyTraceLogo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
@@ -1945,9 +1945,7 @@ export function WorkbenchClient({
         <div className="flex w-full flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              </div>
+              <JourneyTraceLogo size={34} className="shrink-0" />
               <div>
                 <h1 className="text-sm font-semibold leading-tight tracking-tight text-slate-900 dark:text-slate-100">
                   JourneyTrace

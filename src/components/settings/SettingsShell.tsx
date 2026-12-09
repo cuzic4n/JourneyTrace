@@ -4,7 +4,8 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, KeyRound, LogOut, ScrollText, Server, ShieldAlert, ShieldCheck, Users } from 'lucide-react';
+import { ArrowLeft, KeyRound, LogOut, ScrollText, Server, ShieldAlert, Users } from 'lucide-react';
+import { JourneyTraceLogo } from '@/components/JourneyTraceLogo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { SessionUser } from '@/lib/auth/session';
 
@@ -51,9 +52,7 @@ export function SettingsShell({
             </Link>
 
             <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white">
-                <ShieldCheck className="h-4 w-4" aria-hidden="true" />
-              </div>
+              <JourneyTraceLogo size={32} className="shrink-0" />
               <span className="text-sm font-semibold tracking-tight">JourneyTrace</span>
             </div>
 

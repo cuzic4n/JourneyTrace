@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { ShieldCheck } from 'lucide-react';
+import { JourneyTraceLogo } from '@/components/JourneyTraceLogo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 
 interface AuthShellProps {
@@ -18,9 +18,7 @@ export function AuthShell({ title, subtitle, badge, children, footer }: AuthShel
       </div>
       <div className="w-full max-w-md">
         <div className="mb-6 flex flex-col items-center text-center">
-          <div className="mb-3 flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 text-white shadow-sm">
-            <ShieldCheck className="h-6 w-6" aria-hidden="true" />
-          </div>
+          <JourneyTraceLogo size={56} className="mb-3 drop-shadow-sm" />
           {badge ? (
             <span className="mb-2 inline-flex items-center rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:border-blue-900 dark:bg-blue-950/60 dark:text-blue-300">
               {badge}
