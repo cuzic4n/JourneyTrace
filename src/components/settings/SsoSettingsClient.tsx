@@ -437,7 +437,7 @@ export function SsoSettingsClient({
                     }, 0);
                   }
                 }}
-                placeholder="https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration"
+                placeholder="https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/alpha/.well-known/openid-configuration"
                 className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               <button
@@ -458,7 +458,7 @@ export function SsoSettingsClient({
               Paste your full <code className="font-mono">.well-known/openid-configuration</code> URL
               (e.g.{' '}
               <code className="font-mono">
-                https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/root/realms/alpha/.well-known/openid-configuration
+                https://openam-yourtenant.forgeblocks.com/am/oauth2/realms/alpha/.well-known/openid-configuration
               </code>
               ) or base issuer URL — JourneyTrace will discover endpoints and auto-populate fields below.
             </p>
