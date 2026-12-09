@@ -12,6 +12,7 @@ import {
   LogOut,
   Maximize2,
   Minimize2,
+  Palette,
   PanelLeftOpen,
   ScrollText,
   Server,
@@ -24,6 +25,11 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import type { UserRole } from '@/db/schema';
 import type { JourneyBundle } from '@/lib/aic/journeys';
 import type { SessionUser } from '@/lib/auth/session';
+import {
+  SITE_THEME_HEADER_ACCENT,
+  getSiteThemeDefinition,
+  type SiteThemeId,
+} from '@/lib/theme/site-themes';
 import { DEMO_TENANT_ID } from '@/lib/aic/constants';
 import {
   findSubTreePath,
@@ -94,6 +100,7 @@ export interface WorkbenchAiContext {
 interface WorkbenchClientProps {
   user: SessionUser;
   initialTenants: SerializedTenant[];
+  siteTheme?: SiteThemeId;
   renderAiPanel?: (ctx: WorkbenchAiContext) => ReactNode;
 }
 
@@ -158,9 +165,12 @@ function makeActivityEntry(params: {
 export function WorkbenchClient({
   user,
   initialTenants,
+  siteTheme = 'classic',
   renderAiPanel,
 }: WorkbenchClientProps) {
   const router = useRouter();
+  const headerAccentClass = SITE_THEME_HEADER_ACCENT[siteTheme] ?? null;
+  const themeDef = getSiteThemeDefinition(siteTheme);
 
   const [selectedTenantId, setSelectedTenantId] = useState<string>(() => {
     const firstActiveReal = initialTenants.find((t) => !t.isDemo && t.isActive);
@@ -1942,10 +1952,11 @@ export function WorkbenchClient({
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       {/* Top Bar */}
       <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        {headerAccentClass ? <div aria-hidden="true" className={`h-0.5 w-full ${headerAccentClass}`} /> : null}
         <div className="flex w-full flex-wrap items-center justify-between gap-4 px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center gap-4">
             <div className="flex items-center gap-2.5">
-              <JourneyTraceLogo size={34} className="shrink-0" />
+              <JourneyTraceLogo size={34} siteTheme={siteTheme} className="shrink-0" />
               <div>
                 <h1 className="text-sm font-semibold leading-tight tracking-tight text-slate-900 dark:text-slate-100">
                   JourneyTrace
@@ -1994,6 +2005,18 @@ export function WorkbenchClient({
                 >
                   <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
                   <span>SSO</span>
+                </Link>
+                <Link
+                  href="/settings/theme"
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-slate-100"
+                >
+                  <Palette className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Theme</span>
+                  {siteTheme !== 'classic' ? (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                      {themeDef.shortTag}
+                    </span>
+                  ) : null}
                 </Link>
               </nav>
             ) : null}

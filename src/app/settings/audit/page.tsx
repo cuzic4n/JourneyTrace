@@ -10,6 +10,7 @@ import {
 import { listAuditLogs, shouldHashAuditTargets } from '@/lib/audit';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { getCurrentSessionUser } from '@/lib/auth/session';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 import { listTenantsSafe } from '@/lib/tenants/repository';
 
 export const dynamic = 'force-dynamic';
@@ -27,7 +28,11 @@ export default async function AuditLogsPage() {
     return <SettingsAccessRestricted user={user} />;
   }
 
-  const [logs, tenants] = await Promise.all([listAuditLogs({ limit: 100 }), listTenantsSafe()]);
+  const [logs, tenants, themeSettings] = await Promise.all([
+    listAuditLogs({ limit: 100 }),
+    listTenantsSafe(),
+    getSiteThemeSettings(),
+  ]);
   const hashTargetsEnabled = shouldHashAuditTargets();
 
   const serializedLogs: SerializedAuditLog[] = logs.map((entry) => ({
@@ -41,6 +46,7 @@ export default async function AuditLogsPage() {
     <SettingsShell
       user={user}
       activeTab="audit"
+      siteTheme={themeSettings.siteTheme}
       title="Security & Lookup Audit Logs"
       description="Immutable record of authentication, tenant administration, journey syncs, user lookups, and AI debugging actions."
     >

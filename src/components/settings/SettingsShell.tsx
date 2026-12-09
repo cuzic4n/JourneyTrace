@@ -4,16 +4,31 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, KeyRound, LogOut, ScrollText, Server, ShieldAlert, Users } from 'lucide-react';
+import {
+  ArrowLeft,
+  KeyRound,
+  LogOut,
+  Palette,
+  ScrollText,
+  Server,
+  ShieldAlert,
+  Users,
+} from 'lucide-react';
 import { JourneyTraceLogo } from '@/components/JourneyTraceLogo';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import type { SessionUser } from '@/lib/auth/session';
+import {
+  SITE_THEME_HEADER_ACCENT,
+  getSiteThemeDefinition,
+  type SiteThemeId,
+} from '@/lib/theme/site-themes';
 
 interface SettingsShellProps {
   user: SessionUser;
-  activeTab: 'tenants' | 'users' | 'audit' | 'sso' | 'restricted';
+  activeTab: 'tenants' | 'users' | 'audit' | 'sso' | 'theme' | 'restricted';
   title: string;
   description: string;
+  siteTheme?: SiteThemeId;
   children: ReactNode;
 }
 
@@ -22,10 +37,13 @@ export function SettingsShell({
   activeTab,
   title,
   description,
+  siteTheme = 'classic',
   children,
 }: SettingsShellProps) {
   const router = useRouter();
   const [signingOut, setSigningOut] = useState(false);
+  const themeDef = getSiteThemeDefinition(siteTheme);
+  const headerAccentClass = SITE_THEME_HEADER_ACCENT[siteTheme] ?? null;
 
   async function handleSignOut() {
     setSigningOut(true);
@@ -41,6 +59,7 @@ export function SettingsShell({
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
       <header className="border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        {headerAccentClass ? <div aria-hidden="true" className={`h-0.5 w-full ${headerAccentClass}`} /> : null}
         <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-4 py-3.5 sm:px-6">
           <div className="flex flex-wrap items-center gap-4">
             <Link
@@ -52,7 +71,7 @@ export function SettingsShell({
             </Link>
 
             <div className="flex items-center gap-2.5">
-              <JourneyTraceLogo size={32} className="shrink-0" />
+              <JourneyTraceLogo size={32} siteTheme={siteTheme} className="shrink-0" />
               <span className="text-sm font-semibold tracking-tight">JourneyTrace</span>
             </div>
 
@@ -105,6 +124,23 @@ export function SettingsShell({
                 >
                   <KeyRound className="h-4 w-4" aria-hidden="true" />
                   <span>SSO / OIDC</span>
+                </Link>
+                <Link
+                  href="/settings/theme"
+                  aria-current={activeTab === 'theme' ? 'page' : undefined}
+                  className={`inline-flex min-h-10 items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
+                    activeTab === 'theme'
+                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/60 dark:text-blue-300'
+                      : 'text-slate-600 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-slate-800 dark:hover:text-slate-100'
+                  }`}
+                >
+                  <Palette className="h-4 w-4" aria-hidden="true" />
+                  <span>Site Theme</span>
+                  {siteTheme !== 'classic' ? (
+                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold tracking-wider text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                      {themeDef.shortTag}
+                    </span>
+                  ) : null}
                 </Link>
               </nav>
             ) : null}

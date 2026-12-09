@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import { getThemeInitScript } from '@/lib/theme';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -12,13 +13,15 @@ export const viewport: Viewport = {
   colorScheme: 'light dark',
 };
 
-export default function RootLayout({
+export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const { siteTheme } = await getSiteThemeSettings();
+
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-site-theme={siteTheme} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: getThemeInitScript() }} />
       </head>

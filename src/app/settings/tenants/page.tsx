@@ -9,6 +9,7 @@ import {
 } from '@/components/settings/TenantSettingsClient';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { getCurrentSessionUser } from '@/lib/auth/session';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 import { listTenantsSafe } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule } from '@/lib/tenants/schedule';
 
@@ -27,7 +28,10 @@ export default async function TenantSettingsPage() {
     return <SettingsAccessRestricted user={user} />;
   }
 
-  const tenants = await listTenantsSafe();
+  const [tenants, themeSettings] = await Promise.all([
+    listTenantsSafe(),
+    getSiteThemeSettings(),
+  ]);
   const now = new Date();
   const nowIso = now.toISOString();
   const serializedTenants: SerializedTenant[] = tenants.map((t) => ({
@@ -41,6 +45,7 @@ export default async function TenantSettingsPage() {
     <SettingsShell
       user={user}
       activeTab="tenants"
+      siteTheme={themeSettings.siteTheme}
       title="AIC Tenants & Dev Scheduling"
       description="Manage dynamic AIC tenant connections, write-only AES-256-GCM credentials, IDM schema overrides, and dev-tenant spin-up/spin-down schedules."
     >

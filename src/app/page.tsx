@@ -6,6 +6,7 @@ import { DEMO_SAFE_TENANT, DEMO_SCHEDULE_STATUS } from '@/lib/fixtures/fixture-p
 import type { SerializedTenant } from '@/lib/tenants/client-actions';
 import { listTenantsSafe } from '@/lib/tenants/repository';
 import { evaluateTenantSchedule } from '@/lib/tenants/schedule';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,7 +20,10 @@ export default async function HomePage() {
     redirect('/login');
   }
 
-  const dbTenants = await listTenantsSafe();
+  const [dbTenants, themeSettings] = await Promise.all([
+    listTenantsSafe(),
+    getSiteThemeSettings(),
+  ]);
   const now = new Date();
 
   const serializedTenants: SerializedTenant[] = [
@@ -37,5 +41,11 @@ export default async function HomePage() {
     },
   ];
 
-  return <WorkbenchClient user={user} initialTenants={serializedTenants} />;
+  return (
+    <WorkbenchClient
+      user={user}
+      initialTenants={serializedTenants}
+      siteTheme={themeSettings.siteTheme}
+    />
+  );
 }

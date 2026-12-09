@@ -12,6 +12,7 @@ import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { listInvites } from '@/lib/auth/invites';
 import { getCurrentSessionUser } from '@/lib/auth/session';
 import { listUsersSafe } from '@/lib/auth/users';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,7 +29,11 @@ export default async function UserManagementPage() {
     return <SettingsAccessRestricted user={user} />;
   }
 
-  const [userRows, inviteRows] = await Promise.all([listUsersSafe(), listInvites()]);
+  const [userRows, inviteRows, themeSettings] = await Promise.all([
+    listUsersSafe(),
+    listInvites(),
+    getSiteThemeSettings(),
+  ]);
 
   const serializedUsers: SerializedUser[] = userRows.map((u) => ({
     ...u,
@@ -46,6 +51,7 @@ export default async function UserManagementPage() {
     <SettingsShell
       user={user}
       activeTab="users"
+      siteTheme={themeSettings.siteTheme}
       title="Team Members & Invite Onboarding"
       description="Generate single-use invite links with pre-assigned RBAC roles and review current team members."
     >

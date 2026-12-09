@@ -29,22 +29,246 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgb(15 23 42 / 0.6);
+  background-color: color-mix(in oklab, var(--color-slate-900) 65%, transparent);
   backdrop-filter: blur(2px);
 }
 
 .dark .react-flow__controls {
-  border-color: rgb(51 65 85);
-  background-color: rgb(15 23 42 / 0.92);
+  border-color: var(--color-slate-700);
+  background-color: color-mix(in oklab, var(--color-slate-900) 92%, transparent);
 }
 
 .dark .react-flow__controls-button {
-  background-color: rgb(15 23 42);
-  border-bottom-color: rgb(51 65 85);
-  color: rgb(226 232 240);
-  fill: rgb(226 232 240);
+  background-color: var(--color-slate-900);
+  border-bottom-color: var(--color-slate-700);
+  color: var(--color-slate-200);
+  fill: var(--color-slate-200);
 }
 
 .dark .react-flow__controls-button:hover {
-  background-color: rgb(30 41 59);
+  background-color: var(--color-slate-800);
+}
+
+/* ==========================================================================
+   Site-Wide Seasonal Themes (Light + Dark mode compatible OKLCH palettes)
+   Preserves semantic emerald/rose/amber status colors for journey replay.
+   ========================================================================== */
+
+html[data-site-theme="christmas"] {
+  --surface-bg: light-dark(#f2fbf6, #071912);
+  --surface-fg: light-dark(#062319, #e5f5ec);
+
+  /* Evergreen Pine Neutral Scale */
+  --color-slate-50: oklch(98.3% 0.009 156);
+  --color-slate-100: oklch(96.4% 0.015 156);
+  --color-slate-200: oklch(91.5% 0.024 156);
+  --color-slate-300: oklch(84.8% 0.032 156);
+  --color-slate-400: oklch(68.5% 0.038 156);
+  --color-slate-500: oklch(53.8% 0.04 156);
+  --color-slate-600: oklch(43.2% 0.042 156);
+  --color-slate-700: oklch(35.8% 0.044 156);
+  --color-slate-800: oklch(26.8% 0.042 156);
+  --color-slate-900: oklch(20.2% 0.04 156);
+  --color-slate-950: oklch(13.2% 0.035 158);
+
+  /* Holly Crimson Primary Accent Scale */
+  --color-blue-50: oklch(97.2% 0.014 22);
+  --color-blue-100: oklch(93.6% 0.032 22);
+  --color-blue-200: oklch(88.2% 0.062 22);
+  --color-blue-300: oklch(78.6% 0.115 22);
+  --color-blue-400: oklch(67.2% 0.175 22);
+  --color-blue-500: oklch(57.8% 0.215 24);
+  --color-blue-600: oklch(50.5% 0.215 24);
+  --color-blue-700: oklch(43.8% 0.19 24);
+  --color-blue-800: oklch(37.5% 0.15 24);
+  --color-blue-900: oklch(32.5% 0.115 24);
+  --color-blue-950: oklch(24.5% 0.08 24);
+}
+
+html[data-site-theme="new_years_2027"] {
+  --surface-bg: light-dark(#f6f7ff, #0a0d22);
+  --surface-fg: light-dark(#0f1330, #e6e9fc);
+
+  /* Midnight Indigo Neutral Scale */
+  --color-slate-50: oklch(98.2% 0.008 272);
+  --color-slate-100: oklch(96.2% 0.014 272);
+  --color-slate-200: oklch(91.4% 0.025 272);
+  --color-slate-300: oklch(84.8% 0.036 272);
+  --color-slate-400: oklch(68.8% 0.048 272);
+  --color-slate-500: oklch(54.2% 0.05 272);
+  --color-slate-600: oklch(43.8% 0.048 272);
+  --color-slate-700: oklch(36.2% 0.052 272);
+  --color-slate-800: oklch(27.2% 0.055 272);
+  --color-slate-900: oklch(20.4% 0.056 272);
+  --color-slate-950: oklch(13.2% 0.052 274);
+
+  /* Burnished Champagne Gold Primary Accent Scale (WCAG AA on 600/700) */
+  --color-blue-50: oklch(97.8% 0.024 88);
+  --color-blue-100: oklch(94.6% 0.052 86);
+  --color-blue-200: oklch(89.5% 0.09 82);
+  --color-blue-300: oklch(81.5% 0.135 76);
+  --color-blue-400: oklch(72.5% 0.155 70);
+  --color-blue-500: oklch(62.5% 0.155 62);
+  --color-blue-600: oklch(51.5% 0.145 58);
+  --color-blue-700: oklch(44.5% 0.13 56);
+  --color-blue-800: oklch(37.5% 0.105 56);
+  --color-blue-900: oklch(32% 0.08 56);
+  --color-blue-950: oklch(24% 0.055 56);
+}
+
+html[data-site-theme="halloween"] {
+  --surface-bg: light-dark(#faf7ff, #110921);
+  --surface-fg: light-dark(#1a0e33, #ede6ff);
+
+  /* Obsidian Violet Neutral Scale */
+  --color-slate-50: oklch(98.2% 0.009 298);
+  --color-slate-100: oklch(96.1% 0.016 298);
+  --color-slate-200: oklch(91.2% 0.028 298);
+  --color-slate-300: oklch(84.4% 0.038 298);
+  --color-slate-400: oklch(68.2% 0.05 298);
+  --color-slate-500: oklch(53.8% 0.052 298);
+  --color-slate-600: oklch(43.2% 0.05 298);
+  --color-slate-700: oklch(35.8% 0.055 298);
+  --color-slate-800: oklch(26.8% 0.058 298);
+  --color-slate-900: oklch(19.8% 0.058 298);
+  --color-slate-950: oklch(12.6% 0.052 300);
+
+  /* Jack-o'-Lantern Ember Orange Primary Accent Scale */
+  --color-blue-50: oklch(97.4% 0.018 52);
+  --color-blue-100: oklch(93.8% 0.044 50);
+  --color-blue-200: oklch(88.2% 0.085 46);
+  --color-blue-300: oklch(78.6% 0.14 42);
+  --color-blue-400: oklch(68.8% 0.185 38);
+  --color-blue-500: oklch(59.5% 0.2 35);
+  --color-blue-600: oklch(52% 0.195 34);
+  --color-blue-700: oklch(45% 0.175 34);
+  --color-blue-800: oklch(38% 0.14 34);
+  --color-blue-900: oklch(32.5% 0.105 34);
+  --color-blue-950: oklch(24.5% 0.075 34);
+}
+
+html[data-site-theme="thanksgiving"] {
+  --surface-bg: light-dark(#fdf9f3, #1a0f08);
+  --surface-fg: light-dark(#2a1609, #faeadb);
+
+  /* Roasted Espresso & Warm Linen Neutral Scale */
+  --color-slate-50: oklch(98.4% 0.011 72);
+  --color-slate-100: oklch(96.3% 0.017 68);
+  --color-slate-200: oklch(91.4% 0.026 62);
+  --color-slate-300: oklch(84.8% 0.032 58);
+  --color-slate-400: oklch(68.4% 0.038 54);
+  --color-slate-500: oklch(53.8% 0.04 52);
+  --color-slate-600: oklch(43.2% 0.042 48);
+  --color-slate-700: oklch(35.8% 0.045 46);
+  --color-slate-800: oklch(26.8% 0.044 44);
+  --color-slate-900: oklch(20% 0.042 42);
+  --color-slate-950: oklch(13% 0.035 40);
+
+  /* Harvest Copper-Amber Primary Accent Scale */
+  --color-blue-50: oklch(97.6% 0.02 76);
+  --color-blue-100: oklch(94.2% 0.048 70);
+  --color-blue-200: oklch(88.6% 0.09 64);
+  --color-blue-300: oklch(79.4% 0.14 58);
+  --color-blue-400: oklch(69.5% 0.175 50);
+  --color-blue-500: oklch(59.8% 0.185 44);
+  --color-blue-600: oklch(51.8% 0.175 40);
+  --color-blue-700: oklch(44.8% 0.155 38);
+  --color-blue-800: oklch(38% 0.125 38);
+  --color-blue-900: oklch(32.5% 0.095 38);
+  --color-blue-950: oklch(24.5% 0.068 38);
+}
+
+@keyframes jt-trace-dash {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+@keyframes jt-snow-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--jt-drift, 24px), 108vh, 0) rotate(180deg);
+    opacity: 0;
+  }
+}
+
+@keyframes jt-confetti-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0) rotate(0deg);
+    opacity: 0;
+  }
+  10% {
+    opacity: 0.95;
+  }
+  85% {
+    opacity: 0.85;
+  }
+  100% {
+    transform: translate3d(var(--jt-drift, -28px), 108vh, 0) rotate(360deg);
+    opacity: 0;
+  }
+}
+
+@keyframes jt-ember-rise {
+  0% {
+    transform: translate3d(0, 108vh, 0) scale(0.8);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.9;
+  }
+  80% {
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate3d(var(--jt-drift, 20px), -10vh, 0) scale(1.15);
+    opacity: 0;
+  }
+}
+
+@keyframes jt-leaf-fall {
+  0% {
+    transform: translate3d(0, -8vh, 0) rotate(-15deg);
+    opacity: 0;
+  }
+  12% {
+    opacity: 0.9;
+  }
+  50% {
+    transform: translate3d(var(--jt-drift, 32px), 48vh, 0) rotate(75deg);
+  }
+  88% {
+    opacity: 0.8;
+  }
+  100% {
+    transform: translate3d(calc(var(--jt-drift, 32px) * -0.5), 108vh, 0) rotate(170deg);
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .jt-trace-flow {
+    animation: jt-trace-dash 2.2s linear infinite;
+  }
+  .jt-ambient-snow {
+    animation: jt-snow-fall var(--jt-dur, 12s) linear var(--jt-delay, 0s) infinite;
+  }
+  .jt-ambient-confetti {
+    animation: jt-confetti-fall var(--jt-dur, 10s) linear var(--jt-delay, 0s) infinite;
+  }
+  .jt-ambient-ember {
+    animation: jt-ember-rise var(--jt-dur, 9s) ease-out var(--jt-delay, 0s) infinite;
+  }
+  .jt-ambient-leaf {
+    animation: jt-leaf-fall var(--jt-dur, 13s) ease-in-out var(--jt-delay, 0s) infinite;
+  }
 }

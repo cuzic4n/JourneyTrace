@@ -148,3 +148,11 @@ export const oidcSettings = pgTable('oidc_settings', {
   updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const siteSettings = pgTable('site_settings', {
+  id: text('id').primaryKey(),
+  siteTheme: text('site_theme').notNull().default('christmas'),
+  ambientEffects: boolean('ambient_effects').notNull().default(true),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});

@@ -6,6 +6,7 @@ import { hasAnyUsers } from '@/lib/auth/bootstrap';
 import { getSafeOidcSettingsView } from '@/lib/auth/oidc';
 import { getLastOidcLoginError, getOidcTestReport } from '@/lib/auth/oidc-diagnostics';
 import { getCurrentSessionUser } from '@/lib/auth/session';
+import { getSiteThemeSettings } from '@/lib/theme/site-theme-store';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,10 +29,11 @@ export default async function SsoSettingsPage({ searchParams }: SsoSettingsPageP
     return <SettingsAccessRestricted user={user} />;
   }
 
-  const [settings, hdrs, resolvedParams] = await Promise.all([
+  const [settings, hdrs, resolvedParams, themeSettings] = await Promise.all([
     getSafeOidcSettingsView(),
     headers(),
     searchParams ?? Promise.resolve<{ oidc_test?: string }>({}),
+    getSiteThemeSettings(),
   ]);
   const initialTestReport = resolvedParams.oidc_test
     ? getOidcTestReport(resolvedParams.oidc_test, user.id)
@@ -56,6 +58,7 @@ export default async function SsoSettingsPage({ searchParams }: SsoSettingsPageP
     <SettingsShell
       user={user}
       activeTab="sso"
+      siteTheme={themeSettings.siteTheme}
       title="Corporate SSO (OIDC)"
       description="Configure OpenID Connect login and group-to-role mapping via this UI or .env environment variables."
     >
