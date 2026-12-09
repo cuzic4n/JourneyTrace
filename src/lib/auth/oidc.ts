@@ -121,7 +121,7 @@ export function getOidcConfig(): OidcConfig {
   const { issuerUrl } = normalizeOidcIssuerInput(process.env.OIDC_ISSUER_URL ?? '');
   const clientId = process.env.OIDC_CLIENT_ID?.trim() ?? '';
   const clientSecret = process.env.OIDC_CLIENT_SECRET?.trim() ?? '';
-  const scopes = process.env.OIDC_SCOPES?.trim() || 'openid profile email groups';
+  const scopes = process.env.OIDC_SCOPES?.trim() || 'openid profile email';
   const groupsClaim = process.env.OIDC_GROUPS_CLAIM?.trim() || 'groups';
   const engineerGroups = parseGroupList(process.env.OIDC_ENGINEER_GROUPS);
   const supportGroups = parseGroupList(process.env.OIDC_SUPPORT_GROUPS);
@@ -583,7 +583,7 @@ function buildEffectiveConfigFromRow(
     issuerUrl,
     clientId,
     clientSecret,
-    scopes: row.scopes.trim() || 'openid profile email groups',
+    scopes: row.scopes.trim() || 'openid profile email',
     groupsClaim: row.groupsClaim.trim() || 'groups',
     engineerGroups: normalizeGroupArray(row.engineerGroups),
     supportGroups: normalizeGroupArray(row.supportGroups),
@@ -690,7 +690,7 @@ export async function saveOidcSettings(
   const database = db ?? getDb();
   const { issuerUrl, discoveryUrl } = normalizeOidcIssuerInput(input.issuerUrl);
   const clientId = input.clientId.trim();
-  const scopes = input.scopes?.trim() || 'openid profile email groups';
+  const scopes = input.scopes?.trim() || 'openid profile email';
   const groupsClaim = input.groupsClaim?.trim() || 'groups';
   const engineerGroups = normalizeGroupArray(input.engineerGroups);
   const supportGroups = normalizeGroupArray(input.supportGroups);

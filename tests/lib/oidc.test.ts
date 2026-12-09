@@ -3,6 +3,7 @@ import {
   buildOidcAuthorizationUrl,
   extractGroupsFromClaims,
   generatePkcePair,
+  getOidcConfig,
   normalizeOidcIssuerInput,
   resolveOidcUserRole,
   signOidcTransaction,
@@ -92,5 +93,16 @@ describe('OIDC SSO helpers', () => {
       discoveryUrl:
         'https://openam-visa.forgeblocks.com/am/oauth2/alpha/.well-known/openid-configuration',
     });
+  });
+
+  it('defaults OIDC scopes to standard "openid profile email" when OIDC_SCOPES is unset', () => {
+    const prev = process.env.OIDC_SCOPES;
+    delete process.env.OIDC_SCOPES;
+    try {
+      expect(getOidcConfig().scopes).toBe('openid profile email');
+    } finally {
+      if (prev === undefined) delete process.env.OIDC_SCOPES;
+      else process.env.OIDC_SCOPES = prev;
+    }
   });
 });

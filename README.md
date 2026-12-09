@@ -125,7 +125,7 @@ Open **http://localhost:3000** in your browser.
 | `APP_BASE_URL` | For OIDC | External base URL of JourneyTrace (e.g. `https://journeytrace.example.com`) for OIDC redirect URIs. |
 | `OIDC_ISSUER_URL` | For OIDC | OpenID Connect issuer URL (enables SSO button on `/login` alongside `OIDC_CLIENT_ID` & `OIDC_CLIENT_SECRET`). |
 | `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (uses PKCE `S256`). |
-| `OIDC_SCOPES` | No | OIDC scopes requested at authorize (default: `openid profile email groups`). |
+| `OIDC_SCOPES` | No | OIDC scopes requested at authorize (default: `openid profile email`). |
 | `OIDC_GROUPS_CLAIM` | No | ID token / UserInfo claim containing group memberships (default: `groups`). |
 | `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support`. |
 | `OIDC_DEFAULT_ROLE` | No | Fallback role when no mapped group matches: `tier2_support` (default), `iam_engineer`, or `deny`. |

@@ -190,7 +190,7 @@ export function SsoSettingsClient({
           issuerUrl: issuerUrl.trim(),
           clientId: clientId.trim(),
           ...(clientSecret.trim() ? { clientSecret: clientSecret.trim() } : {}),
-          scopes: scopes.trim() || 'openid profile email groups',
+          scopes: scopes.trim() || 'openid profile email',
           groupsClaim: groupsClaim.trim() || 'groups',
           engineerGroups: parseCommaList(engineerGroupsText),
           supportGroups: parseCommaList(supportGroupsText),
@@ -552,7 +552,7 @@ export function SsoSettingsClient({
               type="text"
               value={scopes}
               onChange={(e) => setScopes(e.target.value)}
-              placeholder="openid profile email groups"
+              placeholder="openid profile email"
               className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
             />
           </div>

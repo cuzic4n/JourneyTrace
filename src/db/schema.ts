@@ -161,7 +161,7 @@ export const oidcSettings = pgTable('oidc_settings', {
   issuerUrl: text('issuer_url').notNull().default(''),
   clientId: text('client_id').notNull().default(''),
   clientSecretEnc: text('client_secret_enc').notNull().default(''),
-  scopes: text('scopes').notNull().default('openid profile email groups'),
+  scopes: text('scopes').notNull().default('openid profile email'),
   groupsClaim: text('groups_claim').notNull().default('groups'),
   engineerGroups: jsonb('engineer_groups').$type<string[]>().notNull().default([]),
   supportGroups: jsonb('support_groups').$type<string[]>().notNull().default([]),
