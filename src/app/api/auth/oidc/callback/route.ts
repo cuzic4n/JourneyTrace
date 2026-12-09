@@ -4,7 +4,7 @@ import { recordAuditLog } from '@/lib/audit';
 import {
   discoverOidcMetadata,
   exchangeAndVerifyOidcCallback,
-  getOidcConfig,
+  getEffectiveOidcConfig,
   OIDC_TX_COOKIE_NAME,
   resolveAppOrigin,
   resolveOidcUserRole,
@@ -35,7 +35,7 @@ function redirectWithSsoError(origin: string, message: string, request: Request)
 
 export async function GET(request: Request) {
   const origin = resolveAppOrigin(request);
-  const config = getOidcConfig();
+  const config = await getEffectiveOidcConfig();
   if (!config.enabled) {
     return redirectWithSsoError(origin, 'OIDC SSO is not configured on this server.', request);
   }

@@ -4,7 +4,7 @@ import {
   buildOidcAuthorizationUrl,
   discoverOidcMetadata,
   generatePkcePair,
-  getOidcConfig,
+  getEffectiveOidcConfig,
   OIDC_TX_COOKIE_NAME,
   OIDC_TX_TTL_SECONDS,
   resolveAppOrigin,
@@ -16,7 +16,7 @@ export const dynamic = 'force-dynamic';
 
 export async function GET(request: Request) {
   const origin = resolveAppOrigin(request);
-  const config = getOidcConfig();
+  const config = await getEffectiveOidcConfig();
   if (!config.enabled) {
     return NextResponse.redirect(
       new URL('/login?sso_error=OIDC+SSO+is+not+configured+on+this+server.', origin),

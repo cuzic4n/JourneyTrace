@@ -1,0 +1,56 @@
+import { headers } from 'next/headers';
+import { redirect } from 'next/navigation';
+import { SettingsAccessRestricted, SettingsShell } from '@/components/settings/SettingsShell';
+import { SsoSettingsClient } from '@/components/settings/SsoSettingsClient';
+import { hasAnyUsers } from '@/lib/auth/bootstrap';
+import { getSafeOidcSettingsView } from '@/lib/auth/oidc';
+import { getCurrentSessionUser } from '@/lib/auth/session';
+
+export const dynamic = 'force-dynamic';
+
+export default async function SsoSettingsPage() {
+  const usersExist = await hasAnyUsers();
+  if (!usersExist) {
+    redirect('/setup');
+  }
+
+  const user = await getCurrentSessionUser();
+  if (!user) {
+    redirect('/login');
+  }
+
+  if (user.role !== 'iam_engineer') {
+    return <SettingsAccessRestricted user={user} />;
+  }
+
+  const [settings, hdrs] = await Promise.all([getSafeOidcSettingsView(), headers()]);
+
+  const configuredAppBaseUrl = process.env.APP_BASE_URL?.trim().replace(/\/+$/, '') || null;
+  const fwdProto = hdrs.get('x-forwarded-proto')?.split(',')[0]?.trim().toLowerCase();
+  const fwdHost =
+    hdrs.get('x-forwarded-host')?.split(',')[0]?.trim() || hdrs.get('host')?.trim() || '';
+  const defaultProto =
+    fwdProto === 'http' || fwdProto === 'https'
+      ? fwdProto
+      : fwdHost.startsWith('localhost') || fwdHost.startsWith('127.0.0.1')
+        ? 'http'
+        : 'https';
+  const origin =
+    configuredAppBaseUrl || (fwdHost ? `${defaultProto}://${fwdHost}` : 'https://your-host');
+  const callbackUrl = `${origin}/api/auth/oidc/callback`;
+
+  return (
+    <SettingsShell
+      user={user}
+      activeTab="sso"
+      title="Corporate SSO (OIDC)"
+      description="Configure OpenID Connect login and group-to-role mapping via this UI or .env environment variables."
+    >
+      <SsoSettingsClient
+        initialSettings={settings}
+        callbackUrl={callbackUrl}
+        configuredAppBaseUrl={configuredAppBaseUrl}
+      />
+    </SettingsShell>
+  );
+}

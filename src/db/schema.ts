@@ -154,3 +154,19 @@ export const alertRules = pgTable('alert_rules', {
   createdAt: timestamp('created_at', { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
 });
+
+export const oidcSettings = pgTable('oidc_settings', {
+  id: text('id').primaryKey(),
+  enabled: boolean('enabled').notNull().default(false),
+  issuerUrl: text('issuer_url').notNull().default(''),
+  clientId: text('client_id').notNull().default(''),
+  clientSecretEnc: text('client_secret_enc').notNull().default(''),
+  scopes: text('scopes').notNull().default('openid profile email groups'),
+  groupsClaim: text('groups_claim').notNull().default('groups'),
+  engineerGroups: jsonb('engineer_groups').$type<string[]>().notNull().default([]),
+  supportGroups: jsonb('support_groups').$type<string[]>().notNull().default([]),
+  defaultRole: text('default_role').notNull().default('tier2_support'),
+  providerLabel: text('provider_label').notNull().default('Single Sign-On (OIDC)'),
+  updatedBy: uuid('updated_by').references(() => users.id, { onDelete: 'set null' }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).defaultNow().notNull(),
+});

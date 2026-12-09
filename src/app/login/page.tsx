@@ -2,7 +2,7 @@ import { redirect } from 'next/navigation';
 import { AuthShell } from '@/components/auth/AuthShell';
 import { LoginForm } from '@/components/auth/LoginForm';
 import { hasAnyUsers } from '@/lib/auth/bootstrap';
-import { getPublicOidcConfig } from '@/lib/auth/oidc';
+import { getEffectivePublicOidcConfig } from '@/lib/auth/oidc';
 import { getCurrentSessionUser } from '@/lib/auth/session';
 
 export const dynamic = 'force-dynamic';
@@ -12,8 +12,8 @@ interface LoginPageProps {
 }
 
 export default async function LoginPage({ searchParams }: LoginPageProps) {
-  const oidc = getPublicOidcConfig();
-  const [usersExist, sessionUser, resolvedParams] = await Promise.all([
+  const [oidc, usersExist, sessionUser, resolvedParams] = await Promise.all([
+    getEffectivePublicOidcConfig(),
     hasAnyUsers(),
     getCurrentSessionUser(),
     searchParams ?? Promise.resolve<{ sso_error?: string }>({}),

@@ -2,12 +2,47 @@ import crypto from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { createRemoteJWKSet, jwtVerify } from 'jose';
 import { getDb, type Database } from '@/db';
-import { users, type UserRole } from '@/db/schema';
+import { oidcSettings, users, type UserRole } from '@/db/schema';
+import { HttpRequestError } from '@/lib/auth/rbac';
+import { decryptSecret, encryptSecret } from '@/lib/crypto/secrets';
 import { validateOutboundHttpsUrl } from '@/lib/security/ssrf';
 import { hashPassword } from './password';
 
 export const OIDC_TX_COOKIE_NAME = 'journeytrace_oidc_tx';
 export const OIDC_TX_TTL_SECONDS = 300;
+export const OIDC_SETTINGS_ROW_ID = 'default';
+
+export type OidcConfigSource = 'database' | 'env' | 'none';
+
+export interface SafeOidcSettingsView {
+  source: OidcConfigSource;
+  hasDatabaseOverride: boolean;
+  hasEnvConfig: boolean;
+  enabled: boolean;
+  issuerUrl: string;
+  clientId: string;
+  hasClientSecret: boolean;
+  scopes: string;
+  groupsClaim: string;
+  engineerGroups: string[];
+  supportGroups: string[];
+  defaultRole: UserRole | 'deny';
+  providerLabel: string;
+  updatedAt: string | null;
+}
+
+export interface SaveOidcSettingsInput {
+  enabled: boolean;
+  issuerUrl: string;
+  clientId: string;
+  clientSecret?: string;
+  scopes?: string;
+  groupsClaim?: string;
+  engineerGroups?: string[];
+  supportGroups?: string[];
+  defaultRole?: UserRole | 'deny';
+  providerLabel?: string;
+}
 
 export interface OidcConfig {
   enabled: boolean;
@@ -255,11 +290,16 @@ export function buildOidcAuthorizationUrl(params: {
   return url.toString();
 }
 
-export async function discoverOidcMetadata(issuerUrl: string): Promise<OidcDiscoveryMetadata> {
+export async function discoverOidcMetadata(
+  issuerUrl: string,
+  forceRefresh = false,
+): Promise<OidcDiscoveryMetadata> {
   const normalizedIssuer = issuerUrl.trim().replace(/\/+$/, '');
-  const cached = discoveryCache.get(normalizedIssuer);
-  if (cached && cached.expiresAtMs > Date.now()) {
-    return cached.meta;
+  if (!forceRefresh) {
+    const cached = discoveryCache.get(normalizedIssuer);
+    if (cached && cached.expiresAtMs > Date.now()) {
+      return cached.meta;
+    }
   }
 
   const discoveryUrl = `${normalizedIssuer}/.well-known/openid-configuration`;
@@ -458,4 +498,244 @@ export async function upsertOidcUser(
       role: users.role,
     });
   return created!;
+}
+
+function normalizeDefaultRole(raw: string | undefined | null): UserRole | 'deny' {
+  const clean = raw?.trim().toLowerCase();
+  if (clean === 'iam_engineer' || clean === 'deny') {
+    return clean;
+  }
+  return 'tier2_support';
+}
+
+function normalizeGroupArray(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is string => typeof item === 'string')
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+async function readOidcSettingsRow(database: Database) {
+  const rows = await database
+    .select()
+    .from(oidcSettings)
+    .where(eq(oidcSettings.id, OIDC_SETTINGS_ROW_ID))
+    .limit(1);
+  return rows[0] ?? null;
+}
+
+function buildEffectiveConfigFromRow(
+  row: typeof oidcSettings.$inferSelect,
+): OidcConfig {
+  const issuerUrl = row.issuerUrl.trim().replace(/\/+$/, '');
+  const clientId = row.clientId.trim();
+  let clientSecret = '';
+  if (row.clientSecretEnc.trim()) {
+    clientSecret = decryptSecret(row.clientSecretEnc);
+  } else if (process.env.OIDC_CLIENT_SECRET?.trim()) {
+    clientSecret = process.env.OIDC_CLIENT_SECRET.trim();
+  }
+
+  return {
+    enabled: Boolean(row.enabled && issuerUrl && clientId && clientSecret),
+    issuerUrl,
+    clientId,
+    clientSecret,
+    scopes: row.scopes.trim() || 'openid profile email groups',
+    groupsClaim: row.groupsClaim.trim() || 'groups',
+    engineerGroups: normalizeGroupArray(row.engineerGroups),
+    supportGroups: normalizeGroupArray(row.supportGroups),
+    defaultRole: normalizeDefaultRole(row.defaultRole),
+    providerLabel: row.providerLabel.trim() || 'Single Sign-On (OIDC)',
+  };
+}
+
+/**
+ * Resolves the active OIDC configuration, checking the Postgres `oidc_settings` override
+ * first and falling back cleanly to environment variables (`.env`) when no override exists.
+ */
+export async function getEffectiveOidcConfig(
+  db?: Database,
+): Promise<OidcConfig & { source: OidcConfigSource }> {
+  const envCfg = getOidcConfig();
+  try {
+    const database = db ?? getDb();
+    const row = await readOidcSettingsRow(database);
+    if (row) {
+      return {
+        ...buildEffectiveConfigFromRow(row),
+        source: 'database',
+      };
+    }
+  } catch {
+    // Table unavailable or DB not initialized yet — fall back safely to .env config
+  }
+
+  return {
+    ...envCfg,
+    source: envCfg.enabled ? 'env' : 'none',
+  };
+}
+
+export async function getEffectivePublicOidcConfig(db?: Database): Promise<PublicOidcConfig> {
+  const cfg = await getEffectiveOidcConfig(db);
+  return {
+    enabled: cfg.enabled,
+    providerLabel: cfg.providerLabel,
+  };
+}
+
+/**
+ * Returns a safe, secret-redacted OIDC configuration snapshot for `/settings/sso`.
+ */
+export async function getSafeOidcSettingsView(db?: Database): Promise<SafeOidcSettingsView> {
+  const envCfg = getOidcConfig();
+  const hasEnvConfig = Boolean(envCfg.issuerUrl && envCfg.clientId && envCfg.clientSecret);
+
+  try {
+    const database = db ?? getDb();
+    const row = await readOidcSettingsRow(database);
+    if (row) {
+      const effective = buildEffectiveConfigFromRow(row);
+      return {
+        source: 'database',
+        hasDatabaseOverride: true,
+        hasEnvConfig,
+        enabled: effective.enabled,
+        issuerUrl: effective.issuerUrl,
+        clientId: effective.clientId,
+        hasClientSecret: Boolean(row.clientSecretEnc.trim() || envCfg.clientSecret),
+        scopes: effective.scopes,
+        groupsClaim: effective.groupsClaim,
+        engineerGroups: effective.engineerGroups,
+        supportGroups: effective.supportGroups,
+        defaultRole: effective.defaultRole,
+        providerLabel: effective.providerLabel,
+        updatedAt: row.updatedAt ? row.updatedAt.toISOString() : null,
+      };
+    }
+  } catch {
+    // Fall back to env snapshot below
+  }
+
+  return {
+    source: envCfg.enabled ? 'env' : 'none',
+    hasDatabaseOverride: false,
+    hasEnvConfig,
+    enabled: envCfg.enabled,
+    issuerUrl: envCfg.issuerUrl,
+    clientId: envCfg.clientId,
+    hasClientSecret: Boolean(envCfg.clientSecret),
+    scopes: envCfg.scopes,
+    groupsClaim: envCfg.groupsClaim,
+    engineerGroups: envCfg.engineerGroups,
+    supportGroups: envCfg.supportGroups,
+    defaultRole: envCfg.defaultRole,
+    providerLabel: envCfg.providerLabel,
+    updatedAt: null,
+  };
+}
+
+/**
+ * Encrypts and persists runtime OIDC settings in `oidc_settings`, overriding `.env`
+ * defaults while keeping the client secret write-only.
+ */
+export async function saveOidcSettings(
+  input: SaveOidcSettingsInput,
+  actorId: string | null,
+  db?: Database,
+): Promise<SafeOidcSettingsView> {
+  const database = db ?? getDb();
+  const issuerUrl = input.issuerUrl.trim().replace(/\/+$/, '');
+  const clientId = input.clientId.trim();
+  const scopes = input.scopes?.trim() || 'openid profile email groups';
+  const groupsClaim = input.groupsClaim?.trim() || 'groups';
+  const engineerGroups = normalizeGroupArray(input.engineerGroups);
+  const supportGroups = normalizeGroupArray(input.supportGroups);
+  const defaultRole = normalizeDefaultRole(input.defaultRole);
+  const providerLabel = input.providerLabel?.trim() || 'Single Sign-On (OIDC)';
+
+  if (issuerUrl) {
+    try {
+      await validateOutboundHttpsUrl(`${issuerUrl}/.well-known/openid-configuration`);
+    } catch (err) {
+      if (err instanceof HttpRequestError) {
+        throw err;
+      }
+      throw new HttpRequestError(
+        400,
+        err instanceof Error ? err.message : 'Issuer URL must be a valid public HTTPS URL.',
+        'INVALID_OIDC_ISSUER',
+      );
+    }
+  }
+
+  const existing = await readOidcSettingsRow(database);
+  const suppliedSecret = input.clientSecret?.trim();
+  let clientSecretEnc = '';
+  if (suppliedSecret) {
+    clientSecretEnc = encryptSecret(suppliedSecret);
+  } else if (existing?.clientSecretEnc.trim()) {
+    clientSecretEnc = existing.clientSecretEnc;
+  } else if (process.env.OIDC_CLIENT_SECRET?.trim()) {
+    clientSecretEnc = encryptSecret(process.env.OIDC_CLIENT_SECRET.trim());
+  }
+
+  if (input.enabled && (!issuerUrl || !clientId || !clientSecretEnc)) {
+    throw new HttpRequestError(
+      400,
+      'Issuer URL, Client ID, and Client Secret are required to enable OIDC SSO.',
+      'OIDC_INCOMPLETE_CONFIG',
+    );
+  }
+
+  const now = new Date();
+  await database
+    .insert(oidcSettings)
+    .values({
+      id: OIDC_SETTINGS_ROW_ID,
+      enabled: input.enabled,
+      issuerUrl,
+      clientId,
+      clientSecretEnc,
+      scopes,
+      groupsClaim,
+      engineerGroups,
+      supportGroups,
+      defaultRole,
+      providerLabel,
+      updatedBy: actorId,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: oidcSettings.id,
+      set: {
+        enabled: input.enabled,
+        issuerUrl,
+        clientId,
+        clientSecretEnc,
+        scopes,
+        groupsClaim,
+        engineerGroups,
+        supportGroups,
+        defaultRole,
+        providerLabel,
+        updatedBy: actorId,
+        updatedAt: now,
+      },
+    });
+
+  discoveryCache.clear();
+  return getSafeOidcSettingsView(database);
+}
+
+/**
+ * Deletes the database OIDC override so JourneyTrace reverts to `.env` settings.
+ */
+export async function resetOidcSettings(db?: Database): Promise<SafeOidcSettingsView> {
+  const database = db ?? getDb();
+  await database.delete(oidcSettings).where(eq(oidcSettings.id, OIDC_SETTINGS_ROW_ID));
+  discoveryCache.clear();
+  return getSafeOidcSettingsView(database);
 }
