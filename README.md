@@ -124,7 +124,7 @@ Open **http://localhost:3000** in your browser.
 | `JOURNEYTRACE_IMAGE` | No | Image tag for `docker-compose.prebuilt.yml` (defaults to `cuzic4n/journeytrace:latest`). |
 | `APP_BASE_URL` | For OIDC | External base URL of JourneyTrace (e.g. `https://journeytrace.example.com`) for OIDC redirect URIs. |
 | `OIDC_ISSUER_URL` | For OIDC | OpenID Connect issuer URL (enables SSO button on `/login` alongside `OIDC_CLIENT_ID` & `OIDC_CLIENT_SECRET`). |
-| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (uses PKCE `S256`). |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (uses PKCE `S256` and `client_secret_post` at the token endpoint). |
 | `OIDC_SCOPES` | No | OIDC scopes requested at authorize (default: `openid profile email`). |
 | `OIDC_GROUPS_CLAIM` | No | ID token / UserInfo claim containing group memberships (default: `groups`). |
 | `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support`. |
@@ -179,7 +179,9 @@ PingOne AIC dev/sandbox tenants often hibernate outside business hours and take 
 ### 4. Multi-Realm Switching, OIDC SSO & Failure Spike Alerts
 
 - **Multi-Realm Support:** In `/settings/tenants`, add comma-separated **Additional Realms** (e.g. `bravo, root`) alongside your tenant's primary realm (`alpha`). A **Realm** switcher automatically appears in the top tenant bar, scoping journey tree sync/cache lookups, IDM managed objects (`<realm>_user` or your custom object), user snapshots, and search queries to the active realm without duplicating Service Account or Log API credentials.
-- **Corporate SSO (OIDC + PKCE):** Configure `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `APP_BASE_URL` in `.env` and register `<APP_BASE_URL>/api/auth/oidc/callback` as your IdP redirect URI (compatible with PingOne AIC, Okta, Entra ID, etc.). Map IdP group names to `iam_engineer` / `tier2_support` via `OIDC_ENGINEER_GROUPS` and `OIDC_SUPPORT_GROUPS` (or set `OIDC_DEFAULT_ROLE=deny` to require explicit group membership).
+- **Corporate SSO (OIDC + PKCE):** Configure either in the **SSO / OIDC** (`/settings/sso`) Admin UI (paste your IdP's `.well-known/openid-configuration` URL to auto-populate endpoints and fields) or via `.env` (`OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, `APP_BASE_URL`). Register `<APP_BASE_URL>/api/auth/oidc/callback` as your IdP redirect URI, and map IdP group names to `iam_engineer` / `tier2_support` via `OIDC_ENGINEER_GROUPS` and `OIDC_SUPPORT_GROUPS` (or set `OIDC_DEFAULT_ROLE=deny` to require explicit group membership).
+  - **Important (Token Endpoint Authentication Method):** Set your IdP OAuth2 client's **Token Endpoint Authentication Method** to **`client_secret_post`** (not `Basic` / `client_secret_basic`). Leaving it set to `Basic` triggers `"Invalid authentication method for accessing this endpoint."` after approving consent.
+  - Keep **Scopes** as `openid profile email` unless your IdP specifically requires an extra `groups` scope (JourneyTrace automatically reads `groups` from the ID token or `/userinfo` without needing a `groups` scope).
 - **Failure Spike Alerts (`/settings/alerts`):** IAM Engineers can create failure-rate threshold rules (`windowMinutes`, `failureRateThresholdPct`, `minRuns`, optional `treeName`) with AES-256-GCM encrypted, SSRF-validated HTTPS Slack/Teams webhooks. Test rules anytime via **Evaluate Now** / **Test Webhook** or wire `POST /api/alerts/:id/evaluate` into an external scheduler/cron.
 
 ---
