@@ -1,6 +1,9 @@
 # JourneyTrace — AIC Journey Replay & Debugger
 
-An open-source, Docker-first visual authentication debugger for **PingOne Advanced Identity Cloud (AIC)** journeys. Built for IAM Engineers and Tier-2 Support analysts to search authentication runs, correlate `am-authentication` and debug logs across all 21 AIC log sources, replay exact journey topologies step-by-step (including nested inner trees), inspect live user/MFA device state tied to the active run, and troubleshoot failures with an RBAC-guarded AI Debugger.
+[![Build & Push Multi-Arch Docker Image](https://github.com/cuzic4n/JourneyTrace/actions/workflows/docker-publish.yml/badge.svg)](https://github.com/cuzic4n/JourneyTrace/actions/workflows/docker-publish.yml)
+![Docker Multi-Arch](https://img.shields.io/badge/docker-amd64%20%7C%20arm64-blue)
+
+An open-source, Docker-first visual authentication debugger for **PingOne Advanced Identity Cloud (AIC)** journeys. Built for IAM Engineers and Tier-2 Support analysts to search authentication runs, correlate `am-authentication` and debug logs across all 21 AIC log sources, replay exact journey topologies step-by-step (including nested inner trees), inspect live user/directory/MFA device state tied to the active run, diff runs side-by-side, and troubleshoot failures with an RBAC-guarded AI Debugger.
 
 ---
 
@@ -45,7 +48,7 @@ An open-source, Docker-first visual authentication debugger for **PingOne Advanc
 
 ## Architecture, RBAC & Security
 
-- **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (38 test files).
+- **Stack:** Next.js 16 (App Router, Standalone), React 19, TypeScript, Tailwind CSS v4, React Flow (`@xyflow/react`), PostgreSQL 16 + Drizzle ORM, Vercel AI SDK v6, Vitest (38 test files, 245 tests).
 - **Container Startup:** Single self-contained `Dockerfile` (`node:24-alpine`) paired with PostgreSQL 16 (`docker-compose.yml`). On container boot, `docker-entrypoint.sh` executes `scripts/migrate.mjs` to apply `drizzle/*.sql` before launching `server.js`.
 - **Role-Based Access Control (RBAC):**
   - `iam_engineer`: Full administrative access — manage AIC tenants, additional realms & schedules (`/settings/tenants`), configure failure spike webhook alerts (`/settings/alerts`), invite users (`/settings/users`), view audit logs (`/settings/audit`), sync journey trees, and view decoded `ScriptedDecisionNode` source & raw diagnostic payloads.
@@ -92,22 +95,30 @@ Environment variables:
 | `AUDIT_HASH_TARGETS` | No | `false` (default) records plaintext lookup targets in `audit_logs`; set `true` to SHA-256 hash target identifiers. |
 | `TENANT_ALLOWED_DOMAIN_SUFFIXES` | No | Optional comma-separated allowlist of allowed AIC host suffixes (e.g. `forgeblocks.com,id.company.com`) for SSRF hardening. |
 | `COOKIE_SECURE` | No | Optional `true`/`false` override for session cookie `Secure` flag (auto-detected from HTTPS / `x-forwarded-proto`). |
+| `JOURNEYTRACE_IMAGE` | No | Image tag for `docker-compose.prebuilt.yml` (defaults to `cuzic4n/journeytrace:latest`). |
 | `APP_BASE_URL` | For OIDC | External base URL of JourneyTrace (e.g. `https://journeytrace.example.com`) for OIDC redirect URIs. |
 | `OIDC_ISSUER_URL` | For OIDC | OpenID Connect issuer URL (enables SSO button on `/login` alongside `OIDC_CLIENT_ID` & `OIDC_CLIENT_SECRET`). |
-| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (PKCE S256). |
-| `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support` roles (`OIDC_GROUPS_CLAIM` defaults to `groups`). |
+| `OIDC_CLIENT_ID` / `OIDC_CLIENT_SECRET` | For OIDC | Confidential OIDC client credentials (uses PKCE `S256`). |
+| `OIDC_SCOPES` | No | OIDC scopes requested at authorize (default: `openid profile email groups`). |
+| `OIDC_GROUPS_CLAIM` | No | ID token / UserInfo claim containing group memberships (default: `groups`). |
+| `OIDC_ENGINEER_GROUPS` / `OIDC_SUPPORT_GROUPS` | No | Comma-separated IdP group names mapped to `iam_engineer` and `tier2_support`. |
+| `OIDC_DEFAULT_ROLE` | No | Fallback role when no mapped group matches: `tier2_support` (default), `iam_engineer`, or `deny`. |
+| `OIDC_PROVIDER_LABEL` | No | Custom SSO button label on `/login` (default: `Single Sign-On (OIDC)`). |
 
 ### 2. Start with Prebuilt Docker Hub Image (Fastest) or Build from Source
 
-Option A — Pull the prebuilt multi-arch (`linux/amd64` + `linux/arm64`) image from Docker Hub without compiling locally:
+Option A — Run straight from Docker Hub (`linux/amd64` + `linux/arm64`) without cloning or building:
 
 ```bash
+curl -fsSLO https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/docker-compose.prebuilt.yml
+curl -fsSL https://raw.githubusercontent.com/cuzic4n/JourneyTrace/main/.env.example -o .env
+# Populate TENANT_ENCRYPTION_KEY and SESSION_SECRET in .env (openssl rand -hex 32)
 docker compose -f docker-compose.prebuilt.yml up -d
 ```
 
 *(Or pull the image standalone with `docker pull cuzic4n/journeytrace:latest`.)*
 
-Option B — Build locally from source:
+Option B — Build locally from a cloned repo:
 
 ```bash
 docker compose up -d --build
@@ -141,7 +152,7 @@ Open **http://localhost:3000** in your browser.
      1. `trk-demo-script-fail-001`: `ScriptedDecisionNode` (`CheckDeviceRiskAndRoute`) throws a `TypeError` on line 18 when `deviceProfile` is `null`.
      2. `trk-demo-push-abandoned-002`: Branches into `MFA_Chooser_SubTree`, dispatches a PingOne Push challenge to an older device, and times out in `PollingWaitNode`.
      3. `trk-demo-passkey-success-003`: Branches into `MFA_Chooser_SubTree` and succeeds via Alice's `MacBook Pro Touch ID` passkey (`webauthn-alice-001`).
-   - Step through with the **Replay Scrubber**, inspect Alice's correlated MFA devices in **User & MFA**, and open the **AI Debugger** (when an LLM key is configured) for automated root-cause analysis.
+   - Step through with the **Replay Scrubber**, test **Compare** (`trk-demo-passkey-success-003` vs `trk-demo-push-abandoned-002`), toggle **Latency Heatmap** & **Slowest** step breakdown, search **Error / Log Text** (`trustScore`), inspect Alice's **Directory Context** & correlated passkey in **User & MFA**, bookmark a view in **Saved Views**, copy a **Copy Ticket** Markdown summary or **Copy Link** URL, and open the **AI Debugger** (when an LLM key is configured).
 
 ---
 
@@ -170,11 +181,17 @@ PingOne AIC dev/sandbox tenants often hibernate outside business hours and take 
 - Use **Test Connection** to probe `/am/json/serverinfo/*`.
 - When AIC returns `502`, `503`, `504`, or times out, the workbench displays a **"Tenant appears asleep or warming up (~20 min after spin-up)"** banner with a retry action while previously synced journey diagrams remain viewable from PostgreSQL (`journey_cache`).
 
+### 4. Multi-Realm Switching, OIDC SSO & Failure Spike Alerts
+
+- **Multi-Realm Support:** In `/settings/tenants`, add comma-separated **Additional Realms** (e.g. `bravo, root`) alongside your tenant's primary realm (`alpha`). A **Realm** switcher automatically appears in the top tenant bar, scoping journey tree sync/cache lookups, IDM managed objects (`<realm>_user` or your custom object), user snapshots, and search queries to the active realm without duplicating Service Account or Log API credentials.
+- **Corporate SSO (OIDC + PKCE):** Configure `OIDC_ISSUER_URL`, `OIDC_CLIENT_ID`, `OIDC_CLIENT_SECRET`, and `APP_BASE_URL` in `.env` and register `<APP_BASE_URL>/api/auth/oidc/callback` as your IdP redirect URI (compatible with PingOne AIC, Okta, Entra ID, etc.). Map IdP group names to `iam_engineer` / `tier2_support` via `OIDC_ENGINEER_GROUPS` and `OIDC_SUPPORT_GROUPS` (or set `OIDC_DEFAULT_ROLE=deny` to require explicit group membership).
+- **Failure Spike Alerts (`/settings/alerts`):** IAM Engineers can create failure-rate threshold rules (`windowMinutes`, `failureRateThresholdPct`, `minRuns`, optional `treeName`) with AES-256-GCM encrypted, SSRF-validated HTTPS Slack/Teams webhooks. Test rules anytime via **Evaluate Now** / **Test Webhook** or wire `POST /api/alerts/:id/evaluate` into an external scheduler/cron.
+
 ---
 
 ## Security & Audit Log Viewer
 
-IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
+IAM Engineers can inspect `/settings/audit` (backed by `GET /api/audit-logs`, returning `403` for `tier2_support`) to filter and review operational events (`auth.login`, `auth.oidc_login`, `tenant.create`, `journey.sync`, `runs.search`, `runs.trace`, `user.snapshot`, `ai.debug`, `alert.create`, `alert.evaluate`, etc.) by action, actor role, and tenant. Toggle `AUDIT_HASH_TARGETS=true` if your compliance policy requires one-way SHA-256 hashing of target usernames/emails.
 
 ---
 
