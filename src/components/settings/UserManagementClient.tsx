@@ -1,7 +1,15 @@
 'use client';
 
 import { useRef, useState, type FormEvent } from 'react';
-import { AlertCircle, Check, Copy, Link2, UserPlus } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  CheckCircle2,
+  Copy,
+  Link2,
+  Loader2,
+  UserPlus,
+} from 'lucide-react';
 import type { UserRole } from '@/db/schema';
 import type { SafeInviteRecord } from '@/lib/auth/invites';
 import type { SafeUserRecord } from '@/lib/auth/users';
@@ -67,7 +75,7 @@ export function UserManagementClient({
   initialInvites: SerializedInvite[];
   currentUserId: string;
 }) {
-  const [users] = useState<SerializedUser[]>(initialUsers);
+  const [users, setUsers] = useState<SerializedUser[]>(initialUsers);
   const [invites, setInvites] = useState<SerializedInvite[]>(initialInvites);
   const [email, setEmail] = useState('');
   const [role, setRole] = useState<UserRole>('tier2_support');
@@ -75,6 +83,9 @@ export function UserManagementClient({
   const [error, setError] = useState<string | null>(null);
   const [generatedUrl, setGeneratedUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [updatingUserId, setUpdatingUserId] = useState<string | null>(null);
+  const [roleError, setRoleError] = useState<string | null>(null);
+  const [roleSuccess, setRoleSuccess] = useState<string | null>(null);
 
   const emailRef = useRef<HTMLInputElement>(null);
 
@@ -129,6 +140,40 @@ export function UserManagementClient({
       setCopied(true);
     } catch {
       setCopied(false);
+    }
+  }
+
+  async function handleRoleChange(targetUser: SerializedUser, nextRole: UserRole) {
+    setUpdatingUserId(targetUser.id);
+    setRoleError(null);
+    setRoleSuccess(null);
+
+    try {
+      const res = await fetch(`/api/auth/users/${encodeURIComponent(targetUser.id)}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ role: nextRole }),
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: SerializedUser;
+        error?: string;
+      };
+
+      if (!res.ok || !data.user) {
+        setRoleError(data.error ?? 'Failed to update team member role.');
+        return;
+      }
+
+      setUsers((prev) =>
+        prev.map((u) => (u.id === targetUser.id ? { ...u, role: data.user!.role } : u)),
+      );
+      const roleLabel = data.user.role === 'iam_engineer' ? 'IAM Engineer' : 'Tier-2 Support';
+      setRoleSuccess(`Updated ${targetUser.email} to ${roleLabel} — takes effect immediately.`);
+    } catch {
+      setRoleError('Network error while updating team member role.');
+    } finally {
+      setUpdatingUserId(null);
     }
   }
 
@@ -282,6 +327,26 @@ export function UserManagementClient({
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        {roleError ? (
+          <div
+            role="alert"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700 dark:border-red-900/70 dark:bg-red-950/50 dark:text-red-300"
+          >
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{roleError}</span>
+          </div>
+        ) : null}
+
+        {roleSuccess ? (
+          <div
+            role="status"
+            className="mb-4 flex items-start gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-xs text-emerald-800 dark:border-emerald-900/70 dark:bg-emerald-950/50 dark:text-emerald-200"
+          >
+            <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+            <span>{roleSuccess}</span>
+          </div>
+        ) : null}
+
         <div
           tabIndex={0}
           role="region"
@@ -306,36 +371,76 @@ export function UserManagementClient({
                 <th scope="col" className="px-4 py-2.5 font-semibold">
                   Role
                 </th>
-                <th scope="col" className="pl-4 py-2.5 font-semibold">
+                <th scope="col" className="px-4 py-2.5 font-semibold">
                   Joined
+                </th>
+                <th scope="col" className="pl-4 py-2.5 text-right font-semibold">
+                  Actions
                 </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {users.map((u) => (
-                <tr key={u.id}>
-                  <th
-                    scope="row"
-                    className="py-3 pr-4 font-medium text-slate-900 dark:text-slate-100"
-                  >
-                    {u.name}
-                    {u.id === currentUserId ? (
-                      <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
-                        (you)
-                      </span>
-                    ) : null}
-                  </th>
-                  <td className="px-4 py-3 font-mono text-xs text-slate-700 dark:text-slate-300">
-                    {u.email}
-                  </td>
-                  <td className="px-4 py-3">{formatRoleBadge(u.role)}</td>
-                  <td className="pl-4 py-3 text-xs text-slate-500 dark:text-slate-400">
-                    <time dateTime={u.createdAt} suppressHydrationWarning>
-                      {formatDate(u.createdAt)}
-                    </time>
-                  </td>
-                </tr>
-              ))}
+              {users.map((u) => {
+                const isSelf = u.id === currentUserId;
+                const isUpdating = updatingUserId === u.id;
+                return (
+                  <tr key={u.id}>
+                    <th
+                      scope="row"
+                      className="py-3 pr-4 font-medium text-slate-900 dark:text-slate-100"
+                    >
+                      {u.name}
+                      {isSelf ? (
+                        <span className="ml-2 text-xs font-normal text-slate-500 dark:text-slate-400">
+                          (you)
+                        </span>
+                      ) : null}
+                    </th>
+                    <td className="px-4 py-3 font-mono text-xs text-slate-700 dark:text-slate-300">
+                      {u.email}
+                    </td>
+                    <td className="px-4 py-3">{formatRoleBadge(u.role)}</td>
+                    <td className="px-4 py-3 text-xs text-slate-500 dark:text-slate-400">
+                      <time dateTime={u.createdAt} suppressHydrationWarning>
+                        {formatDate(u.createdAt)}
+                      </time>
+                    </td>
+                    <td className="pl-4 py-3 text-right">
+                      {isSelf ? (
+                        <span className="text-xs text-slate-400 dark:text-slate-500">
+                          Current account
+                        </span>
+                      ) : u.role === 'tier2_support' ? (
+                        <button
+                          type="button"
+                          disabled={updatingUserId !== null}
+                          onClick={() => void handleRoleChange(u, 'iam_engineer')}
+                          aria-label={`Promote ${u.email} to IAM Engineer`}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-800 dark:bg-blue-950/60 dark:text-blue-300 dark:hover:bg-blue-900/60"
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : null}
+                          <span>Promote to IAM Engineer</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={updatingUserId !== null}
+                          onClick={() => void handleRoleChange(u, 'tier2_support')}
+                          aria-label={`Set ${u.email} as Tier-2 Support`}
+                          className="inline-flex min-h-8 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
+                        >
+                          {isUpdating ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : null}
+                          <span>Set as Tier-2 Support</span>
+                        </button>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

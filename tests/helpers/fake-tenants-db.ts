@@ -255,6 +255,59 @@ export function createFakeTenantsDb(): { db: Database; state: FakeTenantsState }
         };
       }
 
+      // UPDATE "users" SET ... WHERE "users"."id" = $N [RETURNING ...]
+      const updateUsersMatch =
+        /^update\s+"users"\s+set\s+(.+?)\s+where\s+"users"\."id"\s*=\s*\$(\d+)(?:\s+returning\s+(.+))?$/i.exec(
+          normalized,
+        );
+      if (updateUsersMatch) {
+        const setAssignments = splitTopLevelCommas(updateUsersMatch[1]);
+        const whereParamIdx = Number(updateUsersMatch[2]) - 1;
+        const targetId = String(params[whereParamIdx]);
+        const returningCols = updateUsersMatch[3]
+          ? parseColumnList(updateUsersMatch[3])
+          : [];
+
+        const existing = state.users.find((u) => u.id === targetId);
+        if (!existing) {
+          return { rows: [], rowCount: 0 };
+        }
+
+        const snapshot = { ...existing };
+        for (const assignment of setAssignments) {
+          const eqMatch = /^"([^"]+)"\s*=\s*(.+)$/.exec(assignment);
+          if (!eqMatch) {
+            throw new Error(`Unsupported update assignment: ${assignment}`);
+          }
+          const col = eqMatch[1];
+          const expr = eqMatch[2].trim();
+          const paramMatch = /^\$(\d+)/.exec(expr);
+          let newVal: unknown;
+          if (paramMatch) {
+            newVal = params[Number(paramMatch[1]) - 1];
+          } else if (expr.toLowerCase() === 'null') {
+            newVal = null;
+          } else if (expr.toLowerCase() === 'now()') {
+            newVal = new Date();
+          } else {
+            throw new Error(`Unsupported update value expr: ${expr}`);
+          }
+          (existing as unknown as Record<string, unknown>)[col] =
+            col === 'created_at' ? toTimestamp(newVal) : (newVal ?? null);
+        }
+
+        undoStack.push(() => {
+          Object.assign(existing, snapshot);
+        });
+
+        return {
+          rows: returningCols.length
+            ? [projectRow(returningCols, { users: existing as unknown as Record<string, unknown> }, 'users')]
+            : [],
+          rowCount: 1,
+        };
+      }
+
       // INSERT INTO "sessions"
       const insertSessionsMatch =
         /^insert into "sessions"\s*\(([^)]+)\)\s*values\s*\(([^)]+)\)(?:\s*returning\s+(.+))?$/i.exec(
